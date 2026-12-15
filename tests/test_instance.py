@@ -66,3 +66,61 @@ def test_the_probe_never_signals_the_console(monkeypatch):
     assert alive(os.getpid())
     if sys.platform == "win32":
         assert not used
+
+
+def test_pid_exists_reports_false_for_a_dead_pid():
+    """The authoritative lookup backing EPERM confirmation must reject a dead pid."""
+    if sys.platform == "win32":
+        return
+    assert instance._pid_exists(999999) is False
+
+
+def test_pid_exists_reports_true_for_a_live_pid():
+    if sys.platform == "win32":
+        return
+    assert instance._pid_exists(os.getpid()) is True
+
+
+def test_owner_ignores_a_recycled_pid(tmp_path, monkeypatch):
+    """The real bug: a stale lock points at an unrelated process reusing the pid.
+
+    In the wild a dead MouseShare lock (pid 467) was recycled by ctkahp.b.
+    kill(pid,0) says alive, but the image path no longer matches MouseShare,
+    so owner() must treat the lock as stale instead of deadlocking startup.
+    """
+    path = tmp_path / "instance.lock"
+    path.write_text("424242|/Applications/MouseShare.app/Contents/MacOS/MouseShare")
+    monkeypatch.setattr(instance, "alive", lambda pid: True)  # pid is "alive"...
+    monkeypatch.setattr(
+        instance, "_proc_path", lambda pid: "/System/Library/Frameworks/ctkahp.b"
+    )  # ...but it is a different process now
+    assert owner(path) is None, "a recycled pid must not count as our owner"
+
+
+def test_owner_accepts_a_live_matching_lock(tmp_path, monkeypatch):
+    """A genuine live owner with a matching image path is still recognised."""
+    path = tmp_path / "instance.lock"
+    image = "/Applications/MouseShare.app/Contents/MacOS/MouseShare"
+    path.write_text(f"424242|{image}")
+    monkeypatch.setattr(instance, "alive", lambda pid: True)
+    monkeypatch.setattr(instance, "_proc_path", lambda pid: image)
+    assert owner(path) == 424242
+
+
+def test_claim_writes_pid_and_identity(tmp_path):
+    """New locks carry the image path so pid reuse can be detected later."""
+    path = tmp_path / "instance.lock"
+    assert claim(path)
+    pid, image = instance._parse_lock(path)
+    assert pid == os.getpid()
+    assert image  # identity recorded
+    release(path)
+    assert not path.exists()
+
+
+def test_release_handles_both_lock_formats(tmp_path):
+    """release() must still work with the legacy pid-only format."""
+    path = tmp_path / "instance.lock"
+    path.write_text(str(os.getpid()))
+    release(path)
+    assert not path.exists()
