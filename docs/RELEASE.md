@@ -1,3 +1,12 @@
+MouseShare v0.8.36 · 修复陈旧锁导致开机假活（PID 复用）/ fix stale lock hanging startup on PID reuse
+
+- 修复开机后应用假活：进程显示在运行，但菜单栏图标不出现、双击打不开、键鼠共享失效。根因是单实例锁只记 PID，实例退出后该 PID 被系统复用给无关进程（实测 macOS 上 467 被 ctkahp 占用），新实例误判"已有实例"后死等一个永不到来的本地 socket，卡在启动阶段。
+- 锁文件格式升级为 `PID|进程镜像路径`，校验持有者时比对进程路径，PID 复用被立即识破；完全兼容旧格式纯 PID 锁。
+- 进程存活探测加固：macOS 用 `proc_pidpath`、Linux 用 `/proc`、Windows 用 `QueryFullProcessImageNameW` 做权威确认；EPERM 不再单独当作"存活"证据（原来为 Windows ACCESS_DENIED 加的逻辑会在 macOS 上放大误判），无可信查询渠道时保守回退。
+- 新增 6 个回归测试覆盖 PID 复用、路径匹配、EPERM 确认与新旧锁格式；全量测试 375 passed / 30 skipped。
+
+---
+
 MouseShare v0.8.35 · macOS 菜单栏全新品牌图标（用户自绘 KIWI）+ 发布打包残留修复 / new macOS menu-bar brand icon & packaging fix
 
 - macOS 菜单栏图标整体换新：不再使用程序内绘制的双屏矢量图案，改为用户自己设计的 KIWI 品牌图（几维鸟头 + KIWI 字样横构图，鸟尾衔接 W 中峰）。16/22/32/44/64 五个尺寸逐尺寸单独渲染、软边抗锯齿，程序内直接使用对应尺寸成品（零缩放零再加工），macOS 深浅菜单栏自动反色，白缝在每个尺寸都保持清晰（16px 成品内联备用，菜单栏实际从 22px 起挂载）。
