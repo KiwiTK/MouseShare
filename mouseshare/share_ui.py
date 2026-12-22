@@ -110,7 +110,20 @@ class SharePanel(QWidget):
         layout.addLayout(self.records)
         self.empty = text_label(tr('还没有传输记录。'), 'hint')
         layout.addWidget(self.empty)
-        box, body = card(tr('剪贴板'), tr('在一台电脑复制，在另一台电脑粘贴。'))
+        # Explanations are collected up front so the card can put them behind
+        # a single '?' button instead of printing grey paragraphs in the panel.
+        clipboard_notes = [
+            tr('在一台电脑复制，在另一台电脑粘贴。'),
+            tr('专用快捷键：Ctrl+Alt+C 复制，Ctrl+Alt+V 粘贴；原四键快捷键也可用。Mac 使用 Control+Option+C／V。Ctrl+Alt+空格切换到所选电脑，再按一次收回。'),
+            tr('右键粘贴需先收到完整文件。预接收会使用网络和磁盘；大文件请使用共享粘贴键按需接收。'),
+        ]
+        has_context_menu = sys.platform == 'win32' or sys.platform.startswith('linux')
+        if has_context_menu:
+            clipboard_notes.append(tr('Windows 11 位于「显示更多选项」。Ubuntu GNOME 需安装 python3-nautilus 并重新打开文件管理器。文件直接存入所选文件夹，同名自动改名。'))
+        wayland = wayland_session()
+        if wayland:
+            clipboard_notes.append(tr('Wayland 会话使用前台手动同步；X11 会话可自动同步。'))
+        box, body = card(tr('剪贴板'), help=clipboard_notes)
         self.clipboard_enabled = QCheckBox(tr('开启剪贴板共享（文字与富文本）'))
         self.clipboard_images = QCheckBox(tr('同步截图和图片'))
         self.clipboard_files = QCheckBox(tr('共享文件剪贴板：粘贴时传输文件'))
@@ -128,29 +141,29 @@ class SharePanel(QWidget):
             switches.append(checkbox)
         switches.append(self.prefetch)
         body.addLayout(option_grid(switches))
-        body.addWidget(text_label(tr('专用快捷键：Ctrl+Alt+C 复制，Ctrl+Alt+V 粘贴；原四键快捷键也可用。Mac 使用 Control+Option+C／V。Ctrl+Alt+空格切换到所选电脑，再按一次收回。'), 'hint', True))
-        body.addWidget(text_label(tr('右键粘贴需先收到完整文件。预接收会使用网络和磁盘；大文件请使用共享粘贴键按需接收。'), 'hint', True))
-        if sys.platform == 'win32' or sys.platform.startswith('linux'):
+        if has_context_menu:
             self.context_menu = QCheckBox(tr('在文件管理器右键菜单加入「接收文件到此处（MouseShare）」'))
             self.context_menu.setChecked(window.settings.get('file_context_menu', False))
             self.context_menu.toggled.connect(self.toggle_context_menu)
             body.addWidget(self.context_menu)
-            body.addWidget(text_label(tr('Windows 11 位于「显示更多选项」。Ubuntu GNOME 需安装 python3-nautilus 并重新打开文件管理器。文件直接存入所选文件夹，同名自动改名。'), 'hint', True))
         self.clipboard_images.setEnabled(self.clipboard_enabled.isChecked())
         self.clipboard_files.setEnabled(self.clipboard_enabled.isChecked())
         actions = QHBoxLayout()
         sync = QPushButton(tr('同步当前剪贴板'))
         sync.clicked.connect(lambda: window.clipboard_sync.send_current() if window.clipboard_sync else None)
         actions.addWidget(sync)
-        if wayland_session():
+        if wayland:
             apply = QPushButton(tr('应用收到的剪贴板'))
             apply.clicked.connect(lambda: window.clipboard_sync.apply_pending() if window.clipboard_sync else None)
             actions.addWidget(apply)
-            body.addWidget(text_label(tr('Wayland 会话使用前台手动同步；X11 会话可自动同步。'), 'hint', True))
         actions.addStretch(1)
         body.addLayout(actions)
         layout.addWidget(box)
-        box, body = card(tr('文件传输'), tr('文件与文件夹均以副本发送，接收后校验完整性。'))
+        box, body = card(tr('文件传输'), help=[
+            tr('文件与文件夹均以副本发送，接收后校验完整性。'),
+            tr('平时隐藏；拖文件到相邻电脑的边缘后展开。松手提交，Esc 取消，传输在后台继续。'),
+            tr('文件直接存入所选文件夹，重名自动加（1）（2）。单次最多 100 GiB／4096 项。'),
+        ])
         self.files_enabled = QCheckBox(tr('开启文件共享'))
         self.files_enabled.setChecked(window.settings.get('file_sharing', True))
         self.files_enabled.toggled.connect(lambda value: self.preference('file_sharing', value))
@@ -165,10 +178,9 @@ class SharePanel(QWidget):
         preview = QPushButton(tr('预览投递效果 · 3 秒'))
         preview.clicked.connect(lambda: window.edge_portal.preview())
         body.addLayout(field_row(preview))
-        body.addWidget(text_label(tr('平时隐藏；拖文件到相邻电脑的边缘后展开。松手提交，Esc 取消，传输在后台继续。'), 'hint', True))
         self.recipient = QComboBox()
         self.recipient.setAccessibleName(tr('文件发送目标'))
-        body.addWidget(text_label(tr('文件发送目标'), 'hint'))
+        body.addWidget(text_label(tr('文件发送目标'), 'section'))
         body.addWidget(self.recipient)
         self.drop = DropZone()
         self.drop.files.connect(self.send)
@@ -192,7 +204,6 @@ class SharePanel(QWidget):
         open_folder.clicked.connect(self.open_destination)
         row.addWidget(open_folder)
         body.addLayout(row)
-        body.addWidget(text_label(tr('文件直接存入所选文件夹，重名自动加（1）（2）。单次最多 100 GiB／4096 项。'), 'hint', True))
         layout.addWidget(box)
         try:
             history = json.loads(self.history_path.read_text())

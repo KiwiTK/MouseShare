@@ -23,9 +23,6 @@ MouseShare 0.7.10 — macOS 13+（Apple Silicon / Intel 请下载对应架构）
 完全删除还可移除上述数据目录及 ~/Library/LaunchAgents/io.github.makesail.mouseshare.plist。
 取消配对请在两台电脑上分别操作。
 
-版本与校验：https://github.com/413180794/MouseShare/releases
-
-
 界面为简体中文。
 
 English quick start

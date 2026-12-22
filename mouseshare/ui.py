@@ -3,10 +3,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QProxyStyle, QStyle, QVBoxLayout
+from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QProxyStyle,
+                               QStyle, QVBoxLayout)
 
 from .branding import line_icon, pointer
-from .i18n import tr
+from .i18n import render, tr
 from .i18n_widgets import QFrame, QLabel, QPushButton, QWidget
 
 # Compact, flat palette shared by the style sheet and custom painting.
@@ -84,6 +85,15 @@ QPushButton#quiet[tone="warning"] { color: @WARN_INK@; font-weight: 600; }
 QPushButton#link { background: transparent; border: 0; color: @ACCENT@; padding: 5px 2px; font-weight: 500; }
 QPushButton#link:hover { color: @ACCENT_PRESS@; }
 QPushButton#link:checked { color: @INK_2@; }
+/* Explanations live behind this small button: click opens a plain-text dialog. */
+QPushButton#help { background: transparent; border: 1px solid @LINE_STRONG@; border-radius: 11px;
+    color: @INK_2@; font-size: 12px; font-weight: 600; padding: 0;
+    min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; }
+QPushButton#help:hover { background: @ACCENT_SOFT@; border-color: @ACCENT_LINE@; color: @ACCENT_INK@; }
+QPushButton#help:pressed { background: @ACCENT_LINE@; }
+QPushButton#help:focus { border-color: @ACCENT@; border-width: 2px; }
+QDialog { background: @SURFACE@; }
+QLabel#helpText { color: @INK@; font-size: 13px; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: #fbfcfc; color: @INK@;
     border: 1px solid @LINE_STRONG@; border-radius: 5px; padding: 4px 7px; min-height: 14px;
     selection-background-color: #cfe6e1; selection-color: @INK@; }
@@ -195,15 +205,65 @@ def text_label(text, role="", wrap=False):
     return label
 
 
-def card(title=None, detail=None):
+def _show_help(anchor, text):
+    """Explanations are reveal-on-demand: never a permanent grey paragraph.
+
+    A small custom dialog keeps the title and button in Chinese and matches the
+    app palette; QMessageBox in Qt 6 ignores an explicitly set window title.
+    """
+    dialog = QDialog(anchor)
+    dialog.setWindowTitle(render(tr('说明')))
+    dialog.setMinimumWidth(380)
+    body = QVBoxLayout(dialog)
+    body.setContentsMargins(16, 14, 16, 14)
+    body.setSpacing(14)
+    label = QLabel(text)
+    label.setObjectName("helpText")
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    body.addWidget(label)
+    actions = QHBoxLayout()
+    actions.addStretch(1)
+    close = QPushButton(tr('知道了'))
+    close.setObjectName("primary")
+    close.clicked.connect(dialog.accept)
+    actions.addWidget(close)
+    body.addLayout(actions)
+    dialog.exec()
+
+
+def help_button(*notes, parent=None):
+    """Compact '?' affordance that opens one dialog with all collected notes."""
+    text = "\n\n".join(render(note) for note in notes if note)
+    button = QPushButton("?", parent)
+    button.setObjectName("help")
+    button.setFixedSize(22, 22)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setAccessibleName(tr('查看说明'))
+    button.setAccessibleDescription(text)
+    button.setToolTip(tr('点击查看说明'))
+    button.clicked.connect(lambda: _show_help(button, text))
+    return button
+
+
+def card(title=None, detail=None, help=None):
+    """A card whose explanations sit behind a '?' button in the heading."""
     box = QFrame()
     box.setObjectName("card")
     body = QVBoxLayout(box)
     body.setContentsMargins(10, 8, 10, 8)
     body.setSpacing(5)
+    notes = ([detail] if detail else []) + (
+        list(help) if isinstance(help, (list, tuple)) else [help] if help else [])
     if title:
-        body.addWidget(text_label(title, "section"))
-    if detail:
+        heading = QHBoxLayout()
+        heading.setContentsMargins(0, 0, 0, 0)
+        heading.setSpacing(6)
+        heading.addWidget(text_label(title, "section"), 1)
+        if notes:
+            heading.addWidget(help_button(*notes))
+        body.addLayout(heading)
+    elif detail:
         body.addWidget(text_label(detail, "hint", True))
     return box, body
 

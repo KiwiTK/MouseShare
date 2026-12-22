@@ -1,24 +1,21 @@
-MouseShare 0.7.10 — Windows 10/11 x64
+﻿MouseShare — Windows 10/11 x64 安装说明
 
-1. Run MouseShare-0.7.10-Windows-x64-Setup.exe. The installer includes all runtime dependencies.
-2. Keep the recommended private-network firewall rules enabled. Set your trusted LAN to Private.
-3. Install MouseShare on the Mac, connect both computers to the same LAN, and start both apps.
-4. Select the other computer and click 配对并连接 (Pair and Connect). Compare the six-digit code on BOTH computers.
-5. Open 共享设置 (Sharing Settings) and set the other computer's position on EACH app. Example: Mac is to the Windows computer's right;
-   on Windows select Right, and on Mac select Left. Save settings.
-6. Move the mouse to a connected screen edge to switch immediately. The keyboard follows.
-7. Ctrl+Alt+Esc immediately returns control.
-8. Enable login startup in the app settings after installing. Closing the window keeps the tray app running.
+1. 运行 MouseShare-Windows-x64-Setup.exe，安装包已包含全部运行依赖。
+2. 防火墙规则已默认放行（仅「专用网络」+ 本地子网）。请把可信局域网设为「专用」。
+3. 锁屏跨屏服务已默认安装并开机自启，因此锁屏或登录前仍可被其他电脑控制；卸载时会自动移除该服务与防火墙规则。
+4. 在 Mac 上也安装 MouseShare，两台电脑接入同一局域网并启动应用。
+5. 选择另一台电脑并点击「配对并连接」，在两台电脑上核对六位数字验证码。
+6. 打开「共享设置」，在两端分别设置对方的位置。例如 Mac 在 Windows 右侧：Windows 选「右侧」，Mac 选「左侧」，然后保存设置。
+7. 把鼠标移到相接的屏幕边缘即可立即切换，键盘跟随。
+8. 按 Ctrl+Alt+Esc 可立即收回控制。建议在应用设置里开启「登录后自动启动」；关闭窗口后托盘程序仍会运行。
 
-The interface is Simplified Chinese. This preview is unsigned; Windows SmartScreen may show an unknown-publisher
-notice. Verify the download source and SHA-256 before using More info > Run anyway.
-Never disable antivirus. Anti-cheat, UAC secure desktop and privileged apps can block input injection.
+界面为简体中文。本预览版未签名，Windows SmartScreen 可能提示「未知发布者」；
+请先核对下载来源与 SHA-256，再通过「更多信息 > 仍要运行」继续。请勿关闭杀毒软件。
+反作弊程序、UAC 安全桌面和以特权运行的应用可能阻止输入注入。
 
-Portable ZIP: extract the entire folder, then run MouseShare.exe. Allow TCP 24872 and UDP 24871
-on your private LAN if discovery is blocked. Administrator rights are only used for installer firewall rules.
+便携版 ZIP：解压整个文件夹后运行 MouseShare.exe。若发现被网络阻断，
+需在专用局域网放行 TCP 24872 与 UDP 24871。管理员权限仅用于安装程序写入
+防火墙规则和安装锁屏跨屏服务。
 
-Data: %LOCALAPPDATA%\MouseShare. Uninstall keeps settings and identity for reinstalling.
-To remove trust permanently, cancel pairing in both apps, then remove this data directory.
-
-Release: https://github.com/413180794/MouseShare/releases
-
+数据目录：%LOCALAPPDATA%\MouseShare。卸载会保留设置与设备身份，方便重装。
+若要永久移除信任关系，请在两端应用中取消配对，再删除该数据目录。

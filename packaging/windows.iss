@@ -1,4 +1,4 @@
-#define AppName "MouseShare"
+﻿#define AppName "MouseShare"
 #define AppVersion "0.8.39"
 #define SourceDir "..\dist\MouseShare"
 
@@ -20,6 +20,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
+ShowLanguageDialog=no
 CloseApplications=yes
 RestartApplications=no
 LicenseFile=..\LICENSE
@@ -27,12 +28,15 @@ InfoAfterFile=..\docs\INSTALL-Windows.txt
 Uninstallable=yes
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+; ChineseSimplified.isl is checked in because the CI runner's Inno Setup 6
+; is not guaranteed to ship the Simplified Chinese language pack. Layering it
+; over the compiler's own Default.isl keeps every required message present even
+; if the checked-in translation targets a slightly newer Inno Setup version.
+; A single language entry plus ShowLanguageDialog=no means no language picker.
+Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "firewall"; Description: "Allow MouseShare on private local networks (recommended)"; Flags: checkedonce
-Name: "lockservice"; Description: "锁屏或登录前仍可被控制——安装 Windows 服务（副 Windows 必选）"; Flags: checkedonce
+Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -41,15 +45,18 @@ Source: "..\docs\INSTALL-Windows.txt"; DestDir: "{app}"; DestName: "INSTALL.txt"
 [Icons]
 Name: "{group}\MouseShare"; Filename: "{app}\MouseShare.exe"
 Name: "{commondesktop}\MouseShare"; Filename: "{app}\MouseShare.exe"; Tasks: desktopicon
-Name: "{group}\Uninstall MouseShare"; Filename: "{uninstallexe}"
+Name: "{group}\卸载 MouseShare"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""MouseShare LAN TCP"""; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""MouseShare LAN UDP"""; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""MouseShare LAN TCP"" dir=in action=allow program=""{app}\MouseShare.exe"" protocol=TCP localport=24872 profile=private remoteip=localsubnet"; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""MouseShare LAN UDP"" dir=in action=allow program=""{app}\MouseShare.exe"" protocol=UDP localport=24871 profile=private remoteip=localsubnet"; Flags: runhidden; Tasks: firewall
-Filename: "{app}\MouseShareService.exe"; Parameters: "--install"; Flags: runhidden; Tasks: lockservice
-Filename: "{app}\MouseShare.exe"; Description: "Launch MouseShare"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Former tasks 2 (firewall) and 3 (lock-screen service) are now enabled by
+; default on every machine: no Tasks: binding means these always run. The
+; [UninstallRun] section below already removes both without any condition.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""MouseShare LAN TCP"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""MouseShare LAN UDP"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""MouseShare LAN TCP"" dir=in action=allow program=""{app}\MouseShare.exe"" protocol=TCP localport=24872 profile=private remoteip=localsubnet"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""MouseShare LAN UDP"" dir=in action=allow program=""{app}\MouseShare.exe"" protocol=UDP localport=24871 profile=private remoteip=localsubnet"; Flags: runhidden
+Filename: "{app}\MouseShareService.exe"; Parameters: "--install"; Flags: runhidden
+Filename: "{app}\MouseShare.exe"; Description: "启动 MouseShare"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM MouseShare.exe"; Flags: runhidden
