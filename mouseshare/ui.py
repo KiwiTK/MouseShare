@@ -2,32 +2,33 @@
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QHBoxLayout, QProxyStyle, QStyle, QVBoxLayout
 
 from .branding import line_icon, pointer
 from .i18n import tr
 from .i18n_widgets import QFrame, QLabel, QPushButton, QWidget
 
-# Light palette tokens shared by the style sheet and custom painting.
-BG = "#f4f6f7"
-SIDEBAR = "#ebeff1"
+# Compact, flat palette shared by the style sheet and custom painting.
+# Deep teal keeps the brand but drops the soft gradient look of earlier builds.
+BG = "#f7f8f9"
+SIDEBAR = "#f2f4f5"
 SURFACE = "#ffffff"
-LINE = "#e2e7ea"
-LINE_STRONG = "#cdd5d9"
-INK = "#14262b"
-INK_2 = "#56676d"
-INK_3 = "#8a979c"
-ACCENT = "#0c8176"
-ACCENT_HOVER = "#0a6e65"
-ACCENT_PRESS = "#085c54"
-ACCENT_SOFT = "#e2f4f0"
-ACCENT_LINE = "#93d5c8"
-ACCENT_INK = "#09605a"
-WARN = "#c27a12"
-WARN_INK = "#8d5408"
-WARN_SOFT = "#fdf1dc"
-WARN_LINE = "#ecca8c"
+LINE = "#e3e7ea"
+LINE_STRONG = "#cbd3d7"
+INK = "#1c272b"
+INK_2 = "#5a686e"
+INK_3 = "#8c999f"
+ACCENT = "#1c6e63"
+ACCENT_HOVER = "#175c53"
+ACCENT_PRESS = "#124a43"
+ACCENT_SOFT = "#e8f1ef"
+ACCENT_LINE = "#b6d6d1"
+ACCENT_INK = "#155c53"
+WARN = "#b57618"
+WARN_INK = "#8a550b"
+WARN_SOFT = "#fbf2e2"
+WARN_LINE = "#e8cf9e"
 
 # (text, background) per status tone; status is always spelled out, never color alone.
 TONES = {
@@ -42,29 +43,28 @@ QWidget { color: @INK@; font-size: 13px; }
 QMainWindow, QDialog { background: @BG@; }
 QWidget#shell, QWidget#page { background: @BG@; }
 QFrame#sidebar { background: @SIDEBAR@; border-right: 1px solid @LINE@; }
-QFrame#card { background: @SURFACE@; border: 1px solid @LINE@; border-radius: 14px; }
-QFrame#canvas { border: 1px solid #d5e9e4; border-radius: 16px;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #f3fbf9, stop:.6 #eef7f6, stop:1 #ecf3f7); }
+QFrame#card { background: @SURFACE@; border: 1px solid @LINE@; border-radius: 8px; }
+QFrame#canvas { border: 1px solid @LINE@; border-radius: 8px; background: @SURFACE@; }
 QFrame#footer { background: @SURFACE@; border-top: 1px solid @LINE@; }
 QLabel { background: transparent; }
-QLabel#brand { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; }
-QLabel#title { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
-QLabel#section { font-size: 15px; font-weight: 600; }
-QLabel#eyebrow { color: @INK_3@; font-size: 10px; font-weight: 600; letter-spacing: 1.2px; }
+QLabel#brand { font-size: 13px; font-weight: 600; }
+QLabel#title { font-size: 17px; font-weight: 600; }
+QLabel#section { font-size: 13px; font-weight: 600; }
+QLabel#eyebrow { color: @INK_3@; font-size: 11px; font-weight: 500; }
 QLabel#hint, QLabel#subtitle { color: @INK_2@; font-size: 12px; }
 QLabel#hint[tone="warning"] { color: @WARN_INK@; }
-QLabel#subtitle { font-size: 13px; }
-QLabel#state { font-size: 19px; font-weight: 650; letter-spacing: -0.2px; }
-QLabel#chip { color: @INK_2@; background: rgba(255, 255, 255, 0.78); border: 1px solid #dbe8e5;
-    border-radius: 12px; padding: 4px 12px; font-size: 12px; }
-QLabel#statusBadge { border-radius: 14px; padding: 6px 14px 6px 26px; font-size: 12px; font-weight: 600; }
-QLabel#kbd { color: @INK@; background: #f7f9fa; border: 1px solid @LINE_STRONG@; border-bottom-width: 2px;
-    border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 500; }
-QLabel#digit { color: @ACCENT_INK@; background: @ACCENT_SOFT@; border: 1px solid @ACCENT_LINE@; border-radius: 10px;
-    font-size: 34px; font-weight: 700; min-width: 46px; min-height: 62px; }
-QPushButton { background: @SURFACE@; border: 1px solid @LINE_STRONG@; border-radius: 9px;
-    padding: 9px 15px; min-height: 18px; font-weight: 500; }
-QPushButton:hover { background: #f5f8f9; border-color: #b9c4c9; }
+QLabel#subtitle { font-size: 12px; }
+QLabel#state { font-size: 15px; font-weight: 600; }
+QLabel#chip { color: @INK_2@; background: @BG@; border: 1px solid @LINE@;
+    border-radius: 6px; padding: 3px 9px; font-size: 12px; }
+QLabel#statusBadge { border-radius: 6px; padding: 4px 10px 4px 22px; font-size: 11px; font-weight: 500; }
+QLabel#kbd { color: @INK@; background: @BG@; border: 1px solid @LINE_STRONG@; border-bottom-width: 2px;
+    border-radius: 5px; padding: 2px 7px; font-size: 12px; font-weight: 500; }
+QLabel#digit { color: @ACCENT_INK@; background: @ACCENT_SOFT@; border: 1px solid @ACCENT_LINE@; border-radius: 8px;
+    font-size: 30px; font-weight: 600; min-width: 42px; min-height: 54px; }
+QPushButton { background: @SURFACE@; border: 1px solid @LINE_STRONG@; border-radius: 6px;
+    padding: 7px 12px; min-height: 16px; font-weight: 500; }
+QPushButton:hover { background: #f5f7f8; border-color: #b9c4c9; }
 QPushButton:pressed { background: #eaeff1; }
 QPushButton:focus { border-color: @ACCENT@; }
 QPushButton:disabled { color: #a2adb1; background: #f6f8f9; border-color: #e6eaec; }
@@ -73,46 +73,46 @@ QPushButton#primary:hover { background: @ACCENT_HOVER@; border-color: @ACCENT_HO
 QPushButton#primary:pressed { background: @ACCENT_PRESS@; border-color: @ACCENT_PRESS@; }
 QPushButton#primary:focus { border-color: @ACCENT_PRESS@; }
 QPushButton#primary:disabled { background: #e3e9eb; color: #97a4a9; border-color: #e3e9eb; }
-QPushButton#nav { background: transparent; border: 1px solid transparent; border-radius: 9px;
-    padding: 10px 12px; text-align: left; color: @INK_2@; font-size: 13px; }
-QPushButton#nav:hover { background: #e2e8eb; }
-QPushButton#nav:checked { background: @SURFACE@; border-color: @LINE@; color: @INK@; font-weight: 600; }
-QPushButton#quiet { background: transparent; border: 0; color: @INK_2@; padding: 7px 4px; text-align: left; }
+QPushButton#nav { background: transparent; border: 1px solid transparent; border-radius: 6px;
+    padding: 8px 10px; text-align: left; color: @INK_2@; font-size: 13px; }
+QPushButton#nav:hover { background: #e8ecee; }
+QPushButton#nav:checked { background: @ACCENT_SOFT@; border-color: transparent; color: @ACCENT_INK@; font-weight: 600; }
+QPushButton#quiet { background: transparent; border: 0; color: @INK_2@; padding: 5px 4px; text-align: left; }
 QPushButton#quiet:hover { color: @ACCENT@; }
 QPushButton#quiet[tone="warning"] { color: @WARN_INK@; font-weight: 600; }
-QPushButton#link { background: transparent; border: 0; color: @ACCENT@; padding: 7px 2px; font-weight: 500; }
+QPushButton#link { background: transparent; border: 0; color: @ACCENT@; padding: 5px 2px; font-weight: 500; }
 QPushButton#link:hover { color: @ACCENT_PRESS@; }
 QPushButton#link:checked { color: @INK_2@; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: #fbfcfc; color: @INK@;
-    border: 1px solid @LINE_STRONG@; border-radius: 8px; padding: 8px 10px; min-height: 18px;
-    selection-background-color: #bfe6dd; selection-color: @INK@; }
+    border: 1px solid @LINE_STRONG@; border-radius: 6px; padding: 6px 9px; min-height: 16px;
+    selection-background-color: #cfe6e1; selection-color: @INK@; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover { border-color: #b4c0c5; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: @ACCENT@; background: #ffffff; }
 QLineEdit:disabled { color: #9aa6ab; background: #f3f5f6; border-color: #e6eaec; }
 QComboBox QAbstractItemView { background: #ffffff; color: @INK@; border: 1px solid @LINE@;
-    selection-background-color: @ACCENT_SOFT@; selection-color: @ACCENT_INK@; outline: 0; padding: 4px; }
-QComboBox::drop-down { border: 0; width: 28px; }
-QComboBox::down-arrow { image: url("@assets@/chevron-down.png"); width: 14px; height: 14px; }
-QSpinBox::up-button, QDoubleSpinBox::up-button { border: 0; width: 22px; subcontrol-origin: border; subcontrol-position: top right; }
-QSpinBox::down-button, QDoubleSpinBox::down-button { border: 0; width: 22px; subcontrol-origin: border; subcontrol-position: bottom right; }
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("@assets@/chevron-up.png"); width: 12px; height: 12px; }
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("@assets@/chevron-down.png"); width: 12px; height: 12px; }
+    selection-background-color: @ACCENT_SOFT@; selection-color: @ACCENT_INK@; outline: 0; padding: 3px; }
+QComboBox::drop-down { border: 0; width: 24px; }
+QComboBox::down-arrow { image: url("@assets@/chevron-down.png"); width: 12px; height: 12px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { border: 0; width: 20px; subcontrol-origin: border; subcontrol-position: top right; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { border: 0; width: 20px; subcontrol-origin: border; subcontrol-position: bottom right; }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("@assets@/chevron-up.png"); width: 10px; height: 10px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("@assets@/chevron-down.png"); width: 10px; height: 10px; }
 QScrollArea { background: transparent; border: 0; }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 3px 1px; }
-QScrollBar::handle:vertical { background: #c9d2d6; border-radius: 3px; min-height: 28px; }
+QScrollBar:vertical { background: transparent; width: 7px; margin: 2px 1px; }
+QScrollBar::handle:vertical { background: #c9d2d6; border-radius: 3px; min-height: 24px; }
 QScrollBar::handle:vertical:hover { background: #aebbc0; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QCheckBox { spacing: 12px; padding: 5px 0; }
-QCheckBox::indicator { width: 34px; height: 20px; }
-QProgressBar { border: 1px solid @LINE@; border-radius: 5px; background: @BG@;
-    min-height: 12px; max-height: 12px; text-align: center; font-size: 10px; }
-QProgressBar::chunk { background: @ACCENT_LINE@; border-radius: 4px; }
-QMenu { background: #ffffff; border: 1px solid @LINE@; border-radius: 8px; padding: 5px; }
-QMenu::item { padding: 8px 20px; border-radius: 5px; }
+QCheckBox { spacing: 10px; padding: 3px 0; }
+QCheckBox::indicator { width: 30px; height: 18px; }
+QProgressBar { border: 1px solid @LINE@; border-radius: 4px; background: @BG@;
+    min-height: 10px; max-height: 10px; text-align: center; font-size: 10px; }
+QProgressBar::chunk { background: @ACCENT_LINE@; border-radius: 3px; }
+QMenu { background: #ffffff; border: 1px solid @LINE@; border-radius: 6px; padding: 4px; }
+QMenu::item { padding: 6px 16px; border-radius: 4px; }
 QMenu::item:selected { background: @ACCENT_SOFT@; color: @ACCENT_INK@; }
-QMenu::separator { height: 1px; background: @LINE@; margin: 4px 8px; }
-QToolTip { color: #ffffff; background: #1d3236; border: 0; padding: 6px 8px; }
+QMenu::separator { height: 1px; background: @LINE@; margin: 3px 6px; }
+QToolTip { color: #ffffff; background: #23383c; border: 0; padding: 5px 7px; }
 """
 
 
@@ -198,8 +198,8 @@ def card(title=None, detail=None):
     box = QFrame()
     box.setObjectName("card")
     body = QVBoxLayout(box)
-    body.setContentsMargins(22, 20, 22, 20)
-    body.setSpacing(14)
+    body.setContentsMargins(14, 12, 14, 12)
+    body.setSpacing(9)
     if title:
         body.addWidget(text_label(title, "section"))
     if detail:
@@ -258,7 +258,7 @@ class PeerCard(QPushButton):
         super().__init__()
         self.setObjectName("peer")
         self.setCheckable(True)
-        self.setMinimumHeight(66)
+        self.setMinimumHeight(52)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.name, self.os_name, self.host, self.status, self.tone = "", "", "", "", "idle"
 
@@ -275,14 +275,14 @@ class PeerCard(QPushButton):
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         p.setPen(QPen(QColor(ACCENT if checked or self.hasFocus() else LINE_STRONG if hover else LINE),
                       1.6 if checked else 1))
-        p.setBrush(QColor("#f1faf8" if checked else "#fafbfc" if hover else SURFACE))
-        p.drawRoundedRect(rect, 12, 12)
-        avatar = QRectF(rect.left() + 13, rect.center().y() - 20, 40, 40)
+        p.setBrush(QColor(ACCENT_SOFT if checked else "#fafbfc" if hover else SURFACE))
+        p.drawRoundedRect(rect, 6, 6)
+        avatar = QRectF(rect.left() + 10, rect.center().y() - 16, 32, 32)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(ACCENT_SOFT if checked else "#eef2f4"))
-        p.drawRoundedRect(avatar, 10, 10)
+        p.setBrush(QColor("#d9eae6" if checked else "#eef2f4"))
+        p.drawRoundedRect(avatar, 6, 6)
         glyph = "laptop" if self.os_name == "macOS" else "monitor"
-        line_icon(glyph, ACCENT_INK if checked else INK_2, 22).paint(p, avatar.adjusted(9, 9, -9, -9).toRect())
+        line_icon(glyph, ACCENT_INK if checked else INK_2, 18).paint(p, avatar.adjusted(7, 7, -7, -7).toRect())
         ink, soft, dot = TONES.get(self.tone, TONES["idle"])
         font = QFont(self.font())
         font.setPixelSize(12)
@@ -325,7 +325,7 @@ class ScreenMap(QWidget):
         self.connected = False
         self.blocked = False
         self.owner = "local"
-        self.setMinimumHeight(190)
+        self.setMinimumHeight(150)
         self.setAccessibleName(tr('屏幕位置示意'))
 
     def configure(self, **values):
@@ -348,10 +348,6 @@ class ScreenMap(QWidget):
             p.drawPath(neck)
             p.drawRoundedRect(QRectF(rect.center().x() - 30, rect.bottom() + 13, 60, 5), 2.5, 2.5)
         if online:
-            for i, alpha in enumerate((14, 9, 5)):
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(20, 60, 70, alpha))
-                p.drawRoundedRect(rect.adjusted(-i, 2 + i, i, 3 + i * 1.5), 12, 12)
             p.setPen(QPen(QColor(ACCENT if active else LINE_STRONG), 1.4 if active else 1))
             p.setBrush(QColor(SURFACE))
         else:
@@ -359,26 +355,15 @@ class ScreenMap(QWidget):
             dash.setDashPattern([4, 3])
             p.setPen(dash)
             p.setBrush(QColor(255, 255, 255, 120))
-        p.drawRoundedRect(rect, 11, 11)
-        inner = rect.adjusted(6, 6, -6, -6)
+        p.drawRoundedRect(rect, 6, 6)
+        inner = rect.adjusted(5, 5, -5, -5)
         p.setPen(Qt.PenStyle.NoPen)
         if online:
-            fill = QLinearGradient(inner.topLeft(), inner.bottomRight())
-            fill.setColorAt(0, QColor("#3fd2b3" if active else "#eef3f5"))
-            fill.setColorAt(1, QColor("#0d8a80" if active else "#dde6ea"))
-            p.setBrush(fill)
-            p.drawRoundedRect(inner, 6, 6)
+            p.setBrush(QColor(ACCENT_SOFT if active else "#f1f4f5"))
+            p.drawRoundedRect(inner, 4, 4)
             if active:
-                shine = QPainterPath()
-                shine.moveTo(inner.left(), inner.top() + 6)
-                shine.lineTo(inner.left() + inner.width() * .42, inner.top())
-                shine.lineTo(inner.left() + inner.width() * .62, inner.top())
-                shine.lineTo(inner.left(), inner.bottom() - inner.height() * .1)
-                shine.closeSubpath()
-                p.setClipRect(inner)
-                p.setBrush(QColor(255, 255, 255, 26))
-                p.drawPath(shine)
-                p.setClipping(False)
+                p.setBrush(QColor(ACCENT))
+                p.drawRoundedRect(QRectF(inner.left(), inner.top(), 4, inner.height()), 2, 2)
 
     def _label(self, p, rect, align, name, sub, strong):
         font = QFont(self.font())
@@ -403,13 +388,13 @@ class ScreenMap(QWidget):
         vertical = self.side in {"top", "bottom"}
         live = self.connected and not self.blocked
         if vertical:
-            sw, sh, gap = 148, 60, 40
+            sw, sh, gap = 120, 46, 30
             top = (h - sh * 2 - gap) / 2
-            first = QRectF(w / 2 - sw / 2 - 70, top, sw, sh)
+            first = QRectF(w / 2 - sw / 2 - 60, top, sw, sh)
             second = QRectF(first.left(), top + sh + gap, sw, sh)
         else:
-            sw, sh, gap = 166, 98, 92
-            top = (h - sh - 18 - 40) / 2
+            sw, sh, gap = 140, 76, 72
+            top = (h - sh - 16 - 34) / 2
             first = QRectF(w / 2 - sw - gap / 2, top, sw, sh)
             second = QRectF(w / 2 + gap / 2, top, sw, sh)
         local, peer = (second, first) if self.side in {"left", "top"} else (first, second)
