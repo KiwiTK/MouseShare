@@ -23,7 +23,11 @@ PrivilegesRequired=admin
 ShowLanguageDialog=no
 CloseApplications=yes
 RestartApplications=no
-LicenseFile=..\LICENSE
+; The wizard's first page shows a Simplified Chinese MIT translation. The isl
+; language pack only covers wizard chrome, never the LicenseFile body, so a
+; Chinese text file (UTF-8 BOM, CRLF) is required to avoid an English page or
+; mojibake on a non-Chinese Windows codepage.
+LicenseFile=LICENSE-zh.txt
 InfoAfterFile=..\docs\INSTALL-Windows.txt
 Uninstallable=yes
 
@@ -41,6 +45,8 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\docs\INSTALL-Windows.txt"; DestDir: "{app}"; DestName: "INSTALL.txt"
+; Keep the English original installed: the Chinese page is a reading aid only.
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\MouseShare"; Filename: "{app}\MouseShare.exe"

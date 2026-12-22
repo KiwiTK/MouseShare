@@ -15,6 +15,7 @@ import json
 import os
 import platform
 import re
+import ssl
 import subprocess
 import sys
 import threading
@@ -30,6 +31,36 @@ CHUNK = 64 * 1024
 UA = f'MouseShare/{__version__} manual-update'
 VERSION_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
 HASH_RE = re.compile(r'^[0-9a-f]{64}$')
+
+
+def _default_opener():
+    """Give HTTPS a real CA bundle inside frozen builds.
+
+    Python's ssl does not read the macOS keychain, so a PyInstaller app has no
+    trusted roots and every GitHub request fails with CERTIFICATE_VERIFY_FAILED.
+    certifi ships Mozilla's CA set; load it on top of whatever the OS provides.
+    Callers go through _open() so a swapped-in fake opener still works in tests.
+    """
+    try:
+        import certifi
+        cafile = certifi.where()
+    except ImportError:
+        cafile = None
+    if not cafile or not os.path.isfile(cafile):
+        return urllib.request
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=cafile)
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=context))
+
+
+OPENER = _default_opener()
+
+
+def _open(opener, request, timeout):
+    """urllib.request exposes urlopen, an OpenerDirector exposes open."""
+    target = opener or OPENER
+    method = getattr(target, 'urlopen', None) or target.open
+    return method(request, timeout=timeout)
 
 
 def parse_version(value):
@@ -171,13 +202,13 @@ def fetch(opener=None):
     """Query GitHub Releases. No cache, no background trigger."""
     request = urllib.request.Request(
         API, headers={'User-Agent': UA, 'Accept': 'application/vnd.github+json'})
-    with (opener or urllib.request).urlopen(request, timeout=20) as response:
+    with _open(opener, request, 20) as response:
         return parse_releases(json.loads(response.read().decode('utf-8')))
 
 
 def fetch_bytes(url, opener=None):
     request = urllib.request.Request(url, headers={'User-Agent': UA})
-    with (opener or urllib.request).urlopen(request, timeout=20) as response:
+    with _open(opener, request, 20) as response:
         return response.read()
 
 
@@ -194,10 +225,9 @@ def download(package, directory=None, opener=None, progress=None):
     target_dir = download_dir(directory)
     final = os.path.join(target_dir, package.name)
     partial = final + '.part'
-    opener = opener or urllib.request
     request = urllib.request.Request(package.url, headers={'User-Agent': UA})
     try:
-        with opener.urlopen(request, timeout=60) as response, open(partial, 'wb') as handle:
+        with _open(opener, request, 60) as response, open(partial, 'wb') as handle:
             total = int(response.headers.get('Content-Length') or package.size or 0)
             done = 0
             while True:
@@ -272,20 +302,22 @@ class UpdateController:
     def _check(self):
         try:
             self._emit('checked', fetch())
-        except Exception as exc:
-            self._emit('failed', tr('检查更新失败：{reason}',
-                                    reason=getattr(exc, 'strerror', None) or str(exc)))
+        except Exception:
+            # The tray menu is one narrow line. A raw exception (SSL/timeout/HTTP)
+            # turns it into an unreadable wall of text, so report only the outcome;
+            # clicking the same item checks again.
+            self._emit('failed', tr('检查更新失败'))
 
     def _download(self, release, os_name, arch):
         try:
             package = pick_package(release, os_name, arch)
             if not package:
-                self._emit('failed', tr('当前平台暂无匹配的安装包。'))
+                self._emit('failed', tr('下载失败'))
                 return
             path = download(package, progress=self._progress)
             self._emit('ready', path)
-        except Exception as exc:
-            self._emit('failed', getattr(exc, 'args', None) and str(exc.args[0]) or str(exc))
+        except Exception:
+            self._emit('failed', tr('下载失败'))
 
     def _progress(self, done, total):
         self._emit('progress', (done, total))

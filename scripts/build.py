@@ -154,7 +154,10 @@ def main():
                "--name", "MouseShare", "--noupx", "--exclude-module", "tkinter",
                "--exclude-module", "unittest", "--icon", str(ASSETS / (
                    "MouseShare.icns" if sys.platform == "darwin" else "MouseShare.ico")),
-               "--collect-submodules", "mouseshare", "--collect-data", "mouseshare"]
+               "--collect-submodules", "mouseshare", "--collect-data", "mouseshare",
+               # Frozen macOS builds have no OS trust store for Python's ssl;
+               # certifi's cacert.pem lets the manual updater verify GitHub.
+               "--collect-data", "certifi"]
     if sys.platform == "darwin":
         # --strip is POSIX only: on Windows PyInstaller hands MSVC runtime DLLs
         # to MinGW's strip, which rewrites them into images the loader rejects,
