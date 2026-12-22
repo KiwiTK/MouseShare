@@ -1,3 +1,17 @@
+MouseShare v0.8.39 · 修复三机剪贴板跨设备同步 / Fix clipboard sync across non-adjacent computers
+
+- 复现场景：2 为主、1/3 为副时，从 1 复制文字到 3 几乎不成功，必须 1→2、2→3 逐台中转；相邻两台基本正常。
+- 根因是三层单会话假设叠加：剪贴板只发给 `network.session`（随光标当前控制的设备切换）、ORIGIN 防回环标记阻断中间机自动转发、复制后跨屏导致内容被静默丢弃。
+- 现在剪贴板会定向发送给所有已连接且支持共享的电脑；中间机收到的内容在网络层有界中继（`ttl=4`、`msg_id` 去重、排除来源机与原始机），**不经过本地剪贴板**，因此无需在中间机重新复制一次，也不会因鼠标跨屏丢失。
+- 一并修掉另外两处单会话假设：切换当前受控设备不再丢弃剪贴板；任意一合格对端即可维持剪贴板共享，不被某个断开或旧版会话整体关掉。
+- 兼容：旧版客户端的剪贴板消息照常应用一次、不参与中继；新版发给旧版只是多几个被忽略的字段。
+- 范围：文字／富文本／图片剪贴板；复制文件仍按原有单目标传输流程，未改为广播。
+- 仅改动 app.py / clipboard.py / sharing.py / tests/test_sharing.py；新增 3 个三机拓扑回归测试，全量 404 passed / 30 skipped。
+
+**English** — Fixed clipboard sync between non-adjacent computers. Previously a copy only reached the single peer under the cursor, an anti-echo marker stopped the middle computer from forwarding it, and switching screens mid-send silently dropped the payload — so 1 → 3 required manually relaying through 2. Clipboard payloads are now fanned out to every connected sharing-capable peer and relayed at the network layer with a bounded TTL, message-id deduplication and source exclusion, without touching the local clipboard. Legacy clients still receive a copy once and never relay. File clipboard transfers are unchanged. Four files changed, three new three-machine regression tests, 404 passed / 30 skipped.
+
+---
+
 MouseShare v0.8.38 · 界面重做：顶部选项卡与紧凑布局 / UI overhaul: top tabs and compact layout
 
 - 导航改为顶部四个选项卡（设备连接 / 共享设置 / 剪贴板 / 屏幕布局），取消左侧 128px 侧边栏；窗口从 760×600 收到 600×500，深青绿扁平配色、去掉渐变与营销文案。
