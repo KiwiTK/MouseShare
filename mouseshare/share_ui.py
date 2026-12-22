@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from .clipboard import files_mime, wayland_session
 from .i18n import exception_text, status_message, tr
 from .i18n_widgets import QCheckBox, QComboBox, QFrame, QLineEdit, QPushButton, QWidget
-from .ui import card, text_label
+from .ui import card, field_row, option_grid, text_label
 
 
 def size_text(value):
@@ -114,16 +114,20 @@ class SharePanel(QWidget):
         self.clipboard_enabled = QCheckBox(tr('开启剪贴板共享（文字与富文本）'))
         self.clipboard_images = QCheckBox(tr('同步截图和图片'))
         self.clipboard_files = QCheckBox(tr('共享文件剪贴板：粘贴时传输文件'))
-        self.native_paste = QCheckBox(tr('支持系统粘贴键：Windows／Linux Ctrl+V，Mac ⌘V'))
-        self.prefetch = QCheckBox(tr('预先接收文件，让系统右键「粘贴」可用（每次最多 64 MiB）'))
+        self.native_paste = QCheckBox(tr('支持系统粘贴键 Ctrl+V / ⌘V'))
+        self.native_paste.setToolTip(tr('Windows／Linux 为 Ctrl+V，Mac 为 ⌘V；原四键快捷键也可用。'))
+        self.prefetch = QCheckBox(tr('预先接收文件（≤64 MiB）'))
+        self.prefetch.setToolTip(tr('预先接收文件，让系统右键「粘贴」可用（每次最多 64 MiB）。'))
         self.prefetch.setChecked(window.settings.get('file_clipboard_prefetch', False))
         self.prefetch.toggled.connect(lambda value: self.preference('file_clipboard_prefetch', value))
+        switches = []
         for checkbox, key in [(self.clipboard_enabled, 'clipboard_sync'), (self.clipboard_images, 'clipboard_images'),
                               (self.clipboard_files, 'clipboard_files'), (self.native_paste, 'native_file_paste')]:
             checkbox.setChecked(window.settings.get(key, True))
             checkbox.toggled.connect(lambda value, k=key: self.preference(k, value))
-            body.addWidget(checkbox)
-        body.addWidget(self.prefetch)
+            switches.append(checkbox)
+        switches.append(self.prefetch)
+        body.addLayout(option_grid(switches))
         body.addWidget(text_label(tr('专用快捷键：Ctrl+Alt+C 复制，Ctrl+Alt+V 粘贴；原四键快捷键也可用。Mac 使用 Control+Option+C／V。Ctrl+Alt+空格切换到所选电脑，再按一次收回。'), 'hint', True))
         body.addWidget(text_label(tr('右键粘贴需先收到完整文件。预接收会使用网络和磁盘；大文件请使用共享粘贴键按需接收。'), 'hint', True))
         if sys.platform == 'win32' or sys.platform.startswith('linux'):
@@ -143,24 +147,24 @@ class SharePanel(QWidget):
             apply.clicked.connect(lambda: window.clipboard_sync.apply_pending() if window.clipboard_sync else None)
             actions.addWidget(apply)
             body.addWidget(text_label(tr('Wayland 会话使用前台手动同步；X11 会话可自动同步。'), 'hint', True))
+        actions.addStretch(1)
         body.addLayout(actions)
         layout.addWidget(box)
         box, body = card(tr('文件传输'), tr('文件与文件夹均以副本发送，接收后校验完整性。'))
         self.files_enabled = QCheckBox(tr('开启文件共享'))
         self.files_enabled.setChecked(window.settings.get('file_sharing', True))
         self.files_enabled.toggled.connect(lambda value: self.preference('file_sharing', value))
-        body.addWidget(self.files_enabled)
         self.auto_receive = QCheckBox(tr('自动接收已配对电脑的文件'))
         self.auto_receive.setChecked(window.settings.get('auto_receive_files', False))
         self.auto_receive.toggled.connect(lambda value: self.preference('auto_receive_files', value))
-        body.addWidget(self.auto_receive)
-        self.portal_enabled = QCheckBox(tr('拖文件到边缘时显示柔和毛玻璃提示'))
+        self.portal_enabled = QCheckBox(tr('拖到边缘时显示投递提示'))
+        self.portal_enabled.setToolTip(tr('拖文件到边缘时显示柔和毛玻璃提示。'))
         self.portal_enabled.setChecked(window.settings.get('edge_drop', False))
         self.portal_enabled.toggled.connect(lambda value: self.preference('edge_drop', value))
-        body.addWidget(self.portal_enabled)
+        body.addLayout(option_grid([self.files_enabled, self.auto_receive, self.portal_enabled]))
         preview = QPushButton(tr('预览投递效果 · 3 秒'))
         preview.clicked.connect(lambda: window.edge_portal.preview())
-        body.addWidget(preview)
+        body.addLayout(field_row(preview))
         body.addWidget(text_label(tr('平时隐藏；拖文件到相邻电脑的边缘后展开。松手提交，Esc 取消，传输在后台继续。'), 'hint', True))
         self.recipient = QComboBox()
         self.recipient.setAccessibleName(tr('文件发送目标'))
@@ -341,9 +345,8 @@ class SharePanel(QWidget):
                 self.window.clipboard_sync.copy_files(paths)
         self.empty.setVisible(not self.rows)
         pending = sum(e['status'] == 'offered' for e in self.events.values())
-        # 导航序号：2 = 文件与剪贴板，3 = 屏幕布局。这里只能改文件页的角标，
-        # 不能碰屏幕布局的按钮（历史上文件页曾排在第 3 位）。
-        self.window.nav_group.button(2).setText(tr('文件待接收 ({p0})', p0=pending) if pending else tr('文件与剪贴板'))
+        # 导航序号：2 = 剪贴板，3 = 屏幕布局。只改剪贴板页的角标文字。
+        self.window.nav_group.button(2).setText(tr('剪贴板 ({p0})', p0=pending) if pending else tr('剪贴板'))
         if persist and status in {'complete', 'error', 'cancelled', 'rejected'}:
             self.save_history()
         for old in list(self.rows)[:-30]:

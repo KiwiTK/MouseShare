@@ -191,10 +191,20 @@ class ContactEdges(QGraphicsObject):
 
 
 class DesktopView(QGraphicsView):
+    # The screen blocks themselves render at 3/4 of the fitted size, leaving a
+    # quiet margin inside the canvas; the canvas frame keeps its own size.
+    CONTENT_SCALE = 0.75
+
+    def fit_content(self):
+        self.fitInView(self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40),
+                       Qt.AspectRatioMode.KeepAspectRatio)
+        # fitInView resets the transform, so this is an absolute 0.75, never cumulative.
+        self.scale(self.CONTENT_SCALE, self.CONTENT_SCALE)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if not getattr(self, 'fitted', False) and self.scene() and self.scene().items():
-            self.fitInView(self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40), Qt.AspectRatioMode.KeepAspectRatio)
+            self.fit_content()
             self.fitted = True
 
     def empty_space(self, event):
@@ -254,35 +264,55 @@ class LayoutEditor(QWidget):
         self.scene.selectionChanged.connect(self.selection_changed)
         self.view = DesktopView(self.scene)
         self.view.setAccessibleName(tr('可拖动的电脑屏幕布局'))
-        self.view.setFixedHeight(290)
+        self.view.setFixedHeight(230)
+        # fitInView already shows every screen; the horizontal bar only steals height.
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.view.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.view.setCursor(Qt.CursorShape.OpenHandCursor)
         self.view.setStyleSheet('QGraphicsView {background:#eef3f4; border:1px solid #dce5e8; border-radius:12px;}')
         layout.addWidget(self.view)
         tools = QHBoxLayout()
+        tools.setSpacing(5)
         for label, callback in [(tr('适应画布'), self.fit), ('＋', lambda: self.view.scale(1.2, 1.2)),
                                 ('－', lambda: self.view.scale(1/1.2, 1/1.2)), (tr('重置排列'), self.reset_nodes),
                                 (tr('移出所选设备'), self.remove_selected),
                                 (tr('应用到系统排列'), self.apply_system_arrangement)]:
             button = QPushButton(label)
             button.clicked.connect(callback)
+            if label in ('＋', '－'):
+                button.setFixedWidth(28)
             tools.addWidget(button)
+        tools.addStretch(1)
         layout.addLayout(tools)
         box, body = card(tr('精确位置与显示大小'))
-        form = QFormLayout()
+        # QFormLayout otherwise stretches the field column to nearly the full
+        # row (~490px); keep the editors about a quarter of that.
+        field_width = 120
         self.device = QComboBox()
+        self.device.setMaximumWidth(field_width)
         self.device.currentIndexChanged.connect(self.select_combo)
-        form.addRow(tr('选择设备'), self.device)
         self.x, self.y, self.height = QDoubleSpinBox(), QDoubleSpinBox(), QDoubleSpinBox()
         for label, spin in [(tr('横向位置'), self.x), (tr('纵向位置'), self.y), (tr('显示高度'), self.height)]:
             spin.setRange(-8192, 8192) if spin is not self.height else spin.setRange(64, 720)
             spin.setDecimals(1)
             spin.setSingleStep(10)
             spin.setAccessibleName(label)
+            spin.setMaximumWidth(field_width)
             spin.valueChanged.connect(self.numeric_changed)
-            form.addRow(label, spin)
-        body.addLayout(form)
+        # Two columns, two rows: [选择设备 | 显示高度] / [横向位置 | 纵向位置].
+        left = QFormLayout()
+        left.addRow(tr('选择设备'), self.device)
+        left.addRow(tr('横向位置'), self.x)
+        right = QFormLayout()
+        right.addRow(tr('显示高度'), self.height)
+        right.addRow(tr('纵向位置'), self.y)
+        columns = QHBoxLayout()
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(14)
+        columns.addLayout(left, 1)
+        columns.addLayout(right, 1)
+        body.addLayout(columns)
         body.addWidget(text_label(tr('显示大小用于匹配不同尺寸／缩放的电脑；不修改系统分辨率。未接触的屏幕不会跨屏。每两台需要直接交接或传文件的电脑都要先完成配对。'), 'hint', True))
         layout.addWidget(box)
         self.enabled = QCheckBox(tr('按此布局跨屏，并同步到已配对的新版本设备'))
@@ -374,7 +404,7 @@ class LayoutEditor(QWidget):
 
     def fit(self):
         if self.items:
-            self.view.fitInView(self.scene.itemsBoundingRect().adjusted(-40, -40, 40, 40), Qt.AspectRatioMode.KeepAspectRatio)
+            self.view.fit_content()
 
     def mark_dirty(self, *args):
         self.dirty = True
