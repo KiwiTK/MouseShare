@@ -139,13 +139,22 @@ class ClipboardSync(QObject):
             return int(ctypes.windll.user32.GetClipboardSequenceNumber())
         return self.generation
 
+    def peers(self):
+        """Sharing-capable peers; falls back for lightweight test doubles."""
+        provider = getattr(self.service, 'clipboard_peers', None)
+        if provider is not None:
+            return provider()
+        session = self.service.network.session
+        return [session] if (session and session.connected
+                             and 'sharing-v1' in getattr(session, 'peer_features', [])) else []
+
     def poll(self):
         if wayland_session():
             self.active = False
             return  # Compositor clipboard access is user-initiated in this release.
-        session = self.service.network.session
-        active = (self.service.enabled('clipboard') and session and session.connected
-                  and 'sharing-v1' in getattr(session, 'peer_features', []))
+        # Any connected sharing peer counts: the service fans out to all of them,
+        # so gating on the single session under the cursor would lose copies.
+        active = self.service.enabled('clipboard') and bool(self.peers())
         if not active:
             self.active = False
             self.last = None
@@ -209,9 +218,9 @@ class ClipboardSync(QObject):
             self.status(exception_text(exc))
 
     def apply_pending(self):
-        payload, session = self.pending_remote, self.pending_session
+        payload = self.pending_remote
         self.pending_remote = self.pending_session = None
-        if payload and session is self.service.network.session:
+        if payload:
             self.apply(payload, manual=True)
         else:
             self.status(tr('当前没有待应用的剪贴板；请让对方重新复制'))

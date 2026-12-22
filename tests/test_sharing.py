@@ -278,3 +278,103 @@ def test_prefetch_limit_rejects_transfer_before_writing_bytes(pair, tmp_path):
     assert send.jobs[job].status != 'complete'
     assert not list((tmp_path/'b/inbox').glob('**/file.txt'))
     assert a.session.connected and b.session.connected
+
+
+def hub_trio(tmp_path):
+    """The reported layout: b is the hub, a and c only ever connect to b."""
+    a, sa, ae, _ = node(tmp_path / 'a')
+    b, sb, be, _ = node(tmp_path / 'b')
+    c, sc, ce, _ = node(tmp_path / 'c')
+    a.connect('127.0.0.1', b.port, b.identity.id)
+    c.connect('127.0.0.1', b.port, b.identity.id)
+    wait_for(lambda: all(b.peer_session(x.identity.id) and b.peer_session(x.identity.id).connected
+                         for x in (a, c)))
+    wait_for(lambda: a.session and a.session.connected and c.session and c.session.connected)
+    return (a, sa, ae), (b, sb, be), (c, sc, ce)
+
+
+def stop_all(*groups):
+    for network, service, _ in groups:
+        service.stop()
+        network.stop()
+
+
+def test_clipboard_reaches_non_adjacent_peer_through_hub(tmp_path):
+    left, hub, right = hub_trio(tmp_path)
+    a, sa, ae = left
+    b, sb, be = hub
+    c, sc, ce = right
+    try:
+        sa.send_clipboard(b'{"text":"hello"}')
+        wait_for(lambda: any(e['type'] == 'clipboard' for e in ce))
+        received_hub = next(e for e in be if e['type'] == 'clipboard')
+        received_leaf = next(e for e in ce if e['type'] == 'clipboard')
+        assert received_hub['payload'] == received_leaf['payload'] == b'{"text":"hello"}'
+        assert received_leaf['origin'] == a.identity.id
+        assert received_leaf['msg_id'] == received_hub['msg_id'] and received_hub['msg_id']
+        assert (received_hub['ttl'], received_leaf['ttl']) == (4, 3)
+        assert received_leaf['peer'] == b.identity.id
+        wait_for(lambda: sb.clip_thread is None and sc.clip_thread is None)
+        # No echo to the originator, and exactly one delivery per machine.
+        assert not [e for e in ae if e['type'] == 'clipboard']
+        assert len([e for e in be if e['type'] == 'clipboard']) == 1
+        assert len([e for e in ce if e['type'] == 'clipboard']) == 1
+        # The reverse direction (3 -> 1) works identically.
+        sc.send_clipboard(b'{"text":"back"}')
+        wait_for(lambda: any(e['type'] == 'clipboard' and e['payload'] == b'{"text":"back"}' for e in ae))
+        assert a.session.connected and b.session.connected and c.session.connected
+    finally:
+        stop_all(left, hub, right)
+
+
+def test_clipboard_fanout_ignores_selected_session(tmp_path):
+    a, sa, ae, _ = node(tmp_path / 'a')
+    b, sb, be, _ = node(tmp_path / 'b')
+    c, sc, ce, _ = node(tmp_path / 'c')
+    try:
+        a.connect('127.0.0.1', b.port, b.identity.id)
+        a.connect('127.0.0.1', c.port, c.identity.id)
+        wait_for(lambda: a.peer_session(b.identity.id) and a.peer_session(b.identity.id).connected
+                 and a.peer_session(c.identity.id) and a.peer_session(c.identity.id).connected)
+        a.select(c.identity.id)
+        assert a.session.peer_id == c.identity.id
+        sa.send_clipboard(b'{"text":"both"}')
+        wait_for(lambda: any(e['type'] == 'clipboard' for e in be)
+                 and any(e['type'] == 'clipboard' for e in ce))
+        wait_for(lambda: sa.clip_thread is None)
+        assert len([e for e in be if e['type'] == 'clipboard']) == 1
+        assert len([e for e in ce if e['type'] == 'clipboard']) == 1
+        assert a.session.peer_id == c.identity.id  # Fan-out never changes the selected peer.
+    finally:
+        stop_all((a, sa, ae), (b, sb, be), (c, sc, ce))
+
+
+def test_legacy_clipboard_header_applies_once_without_relay(pair, tmp_path):
+    from mouseshare.network import recv_frame
+    from mouseshare.protocol import frame
+    (a, send, ae, _), (b, receive, be, _) = pair
+    c, other, ce, _ = node(tmp_path / 'c')
+    try:
+        c.connect('127.0.0.1', b.port, b.identity.id)
+        wait_for(lambda: b.peer_session(c.identity.id) and b.peer_session(c.identity.id).connected)
+        payload = b'{"text":"legacy"}'
+        digest = hashlib.sha256(payload).hexdigest()
+
+        def legacy(channel):
+            sock = channel.sock
+            sock.sendall(frame(dict(type='clipboard', size=len(payload), sha256=digest)))
+            if recv_frame(sock).get('accepted') is True:
+                sock.sendall(payload)
+                assert recv_frame(sock)['type'] == 'complete'
+
+        a.data_connection(legacy)
+        wait_for(lambda: any(e['type'] == 'clipboard' for e in be))
+        event = next(e for e in be if e['type'] == 'clipboard')
+        assert (event['origin'], event['msg_id'], event['ttl']) == ('', '', 0)
+        a.data_connection(legacy)  # Replay is deduplicated by the checksum key.
+        time.sleep(0.3)
+        assert len([e for e in be if e['type'] == 'clipboard']) == 1
+        assert not [e for e in ce if e['type'] == 'clipboard']  # Legacy peers never relay.
+    finally:
+        other.stop()
+        c.stop()

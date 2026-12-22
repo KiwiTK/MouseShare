@@ -10,6 +10,7 @@ import threading
 import time
 import unicodedata
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -20,6 +21,12 @@ from .protocol import ProtocolError, frame
 MAX_ENTRIES = 4096
 MAX_BYTES = 100 * 1024**3
 MAX_CLIPBOARD = 8 * 1024**2
+# Clipboard fan-out is bounded: a copy is relied on at most CLIPBOARD_TTL hops
+# and every message id is remembered briefly, so a hub-and-spoke or mesh of up
+# to eight computers can never loop a payload forever.
+CLIPBOARD_TTL = 4
+CLIPBOARD_SEEN = 64
+CLIPBOARD_SEEN_TTL = 60.0
 CHUNK = 128 * 1024
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
             *(f"LPT{i}" for i in range(1, 10))}
@@ -190,12 +197,36 @@ class SharingService:
         self.closed = False
         self.clip_pending = None
         self.clip_thread = None
+        self.clip_seen = OrderedDict()
         self.authorize_request = lambda peer, offer, request: False
         network.on_data = self.receive
 
     def enabled(self, kind):
         return (not self.closed and self.settings.get('clipboard_sync' if kind == 'clipboard' else 'file_sharing', True)
                 and self.allowed(kind))
+
+    def clipboard_peers(self, exclude=()):
+        """Every connected, sharing-capable peer, not just the one under the cursor."""
+        skipped = {item for item in exclude if item}
+        skipped.add(self.network.identity.id)
+        with self.network.lock:
+            sessions = list(self.network.sessions.values())
+        return [s for s in sessions if s.connected and not s.stopped.is_set() and s.peer_id
+                and s.peer_id not in skipped and 'sharing-v1' in getattr(s, 'peer_features', [])]
+
+    def _remember_clipboard(self, key):
+        """First sighting of a message id returns True; replays are dropped."""
+        now = time.monotonic()
+        with self.lock:
+            for seen, stamp in list(self.clip_seen.items()):
+                if now - stamp > CLIPBOARD_SEEN_TTL:
+                    del self.clip_seen[seen]
+            if key in self.clip_seen:
+                return False
+            self.clip_seen[key] = now
+            while len(self.clip_seen) > CLIPBOARD_SEEN:
+                self.clip_seen.popitem(last=False)
+            return True
 
     def update(self, job, status=None, detail=None):
         if status == 'transferring' and job.status != status:
@@ -315,11 +346,17 @@ class SharingService:
         finally:
             job.sock = None
 
-    def send_clipboard(self, payload):
+    def send_clipboard(self, payload, *, origin=None, msg_id=None, ttl=CLIPBOARD_TTL, exclude=()):
+        """Fan a copy out to every connected peer; relays keep the same message id."""
         if len(payload) > MAX_CLIPBOARD or not self.enabled('clipboard'):
             return
+        meta = dict(origin=origin or self.network.identity.id, msg_id=msg_id or uuid.uuid4().hex,
+                    ttl=ttl, exclude=tuple(item for item in exclude if item))
+        if not self.clipboard_peers(meta['exclude']):
+            return  # Leaf of the relay tree: nothing left to forward to.
         with self.lock:
-            self.clip_pending = (payload, self.network.session)
+            # A newer copy supersedes one still queued; the worker reads the latest.
+            self.clip_pending = (payload, meta)
             if self.clip_thread and self.clip_thread.is_alive():
                 return
             self.clip_thread = threading.Thread(target=self._clipboard_worker, daemon=True, name='clipboard-send')
@@ -332,23 +369,32 @@ class SharingService:
                 if pending is None:
                     self.clip_thread = None
                     return
-                payload, target = pending
-            if target is not self.network.session or not target or not target.connected:
-                continue
+                payload, meta = pending
             if not self.enabled('clipboard'):
                 continue
-            try:
+            digest = hashlib.sha256(payload).hexdigest()
+            delivered = False
+            for target in self.clipboard_peers(meta['exclude']):
+                if not self.enabled('clipboard'):
+                    break
+
                 def work(channel):
+                    nonlocal delivered
                     channel.kind = 'clipboard'
                     sock = channel.sock
-                    sock.sendall(frame(dict(type='clipboard', size=len(payload), sha256=hashlib.sha256(payload).hexdigest())))
+                    sock.sendall(frame(dict(type='clipboard', size=len(payload), sha256=digest,
+                                            origin=meta['origin'], msg_id=meta['msg_id'], ttl=meta['ttl'])))
                     if recv_frame(sock).get('accepted') is True and self.enabled('clipboard'):
                         sock.sendall(payload)
                         if recv_frame(sock).get('type') == 'complete':
-                            self.emit(dict(type='clipboard_status', text=tr('剪贴板已同步')))
-                key = getattr(target, 'peer_id', '')
-                self.network.data_connection(work, key) if key else self.network.data_connection(work)
-            except (OSError, ValueError):
+                            delivered = True
+                try:
+                    self.network.data_connection(work, target.peer_id)
+                except (OSError, ValueError):
+                    continue
+            if delivered:
+                self.emit(dict(type='clipboard_status', text=tr('剪贴板已同步')))
+            elif self.enabled('clipboard'):
                 self.emit(dict(type='clipboard_status', text=tr('剪贴板同步暂不可用')))
 
     def receive(self, channel):
@@ -366,16 +412,35 @@ class SharingService:
         size = header.get('size')
         if type(size) is not int or not 0 < size <= MAX_CLIPBOARD:
             raise ProtocolError("Clipboard too large")
-        accepted = self.enabled('clipboard')
+        origin = header.get('origin') if isinstance(header.get('origin'), str) else ''
+        msg_id = header.get('msg_id') if isinstance(header.get('msg_id'), str) else ''
+        ttl = header.get('ttl') if type(header.get('ttl')) is int else 0
+        from_peer = getattr(control, 'peer_id', '')
+        # Older releases omit the metadata: apply once, never relay backwards.
+        key = msg_id or ('legacy', origin, header.get('sha256'))
+        fresh = self._remember_clipboard(key) if origin != self.network.identity.id else False
+        accepted = self.enabled('clipboard') and fresh
         sock.sendall(frame(dict(type='accept', accepted=bool(accepted))))
         if not accepted:
             return
-        payload = recv_exact(sock, size)
-        if hashlib.sha256(payload).hexdigest() != header.get('sha256'):
-            raise ProtocolError("Clipboard checksum mismatch")
-        if self.enabled('clipboard'):
-            self.emit(dict(type='clipboard', payload=payload, control=control))
+        try:
+            payload = recv_exact(sock, size)
+            if hashlib.sha256(payload).hexdigest() != header.get('sha256'):
+                raise ProtocolError("Clipboard checksum mismatch")
+        except Exception:
+            with self.lock:
+                self.clip_seen.pop(key, None)  # Let a legitimate retry through.
+            raise
         sock.sendall(frame(dict(type='complete')))
+        if not self.enabled('clipboard'):
+            return
+        self.emit(dict(type='clipboard', payload=payload, control=control,
+                       origin=origin, msg_id=msg_id, ttl=ttl, peer=from_peer))
+        if msg_id and ttl > 0:
+            # Relay without touching the local clipboard: ORIGIN would suppress a
+            # re-encode, and a native paste would race with the cursor/session.
+            self.send_clipboard(payload, origin=origin, msg_id=msg_id, ttl=ttl - 1,
+                                exclude=(from_peer, origin))
 
     def _receive_files(self, channel, header):
         sock, job, staging = channel.sock, None, None
