@@ -47,6 +47,7 @@ from .i18n_widgets import (
 from .input import create_backend
 from .instance import START_TIMEOUT, PROBE_TIMEOUT, claim, discard, forward, lock_file, owner, release
 from .layout_ui import LayoutEditor
+from .manual_update import UpdateController, is_newer, reveal
 from .network import Discovery, Network
 from .permissions import PermissionGuide
 from .security import Identity
@@ -109,6 +110,7 @@ class Bridge(QObject):
     error = Signal(object)
     sharing = Signal(object)
     auxiliary = Signal(object)
+    update = Signal(object, object)
 
 
 
@@ -127,6 +129,10 @@ class MainWindow(QMainWindow):
         self.engine = Engine(settings, self.bridge.status.emit, local_id=identity.id,
                              auxiliary=self.bridge.auxiliary.emit)
         self.bridge.auxiliary.connect(self.engine_event)
+        self.bridge.update.connect(self.update_event)
+        self.updates = []
+        self.update_action = None
+        self.update_controller = UpdateController(lambda phase, data: self.bridge.update.emit(phase, data))
         self.backend = create_backend(self.engine.enqueue)
         self.engine.backend = self.backend
         self.network = Network(identity, settings, self.bridge.pair.emit,
@@ -589,6 +595,9 @@ class MainWindow(QMainWindow):
         share = QAction(tr('文件与剪贴板'), self)
         share.triggered.connect(self.show_sharing)
         menu.addAction(share)
+        self.update_action = QAction(tr('检查更新…'), self)
+        self.update_action.triggered.connect(self.check_updates)
+        menu.addAction(self.update_action)
         self.tray.messageClicked.connect(self.show_sharing)
         menu.addSeparator()
         quit_action = QAction(tr('退出'), self)
@@ -607,6 +616,52 @@ class MainWindow(QMainWindow):
 
     def notice(self, text):
         self.notice_label.setText(text)
+
+    def reset_update_action(self):
+        self.update_action.setText(tr('检查更新…'))
+        self.update_action.triggered.disconnect()
+        self.update_action.triggered.connect(self.check_updates)
+
+    def check_updates(self):
+        """Only called from the tray click. Never from startup or a timer."""
+        if self.update_controller.busy:
+            self.update_controller.cancel()
+            self.reset_update_action()
+            return
+        self.update_action.setText(tr('正在检查更新…'))
+        self.update_controller.check()
+
+    def update_event(self, phase, data):
+        """Reflect progress in menu text only - no dialog, no balloon, no install."""
+        if phase == 'checked':
+            self.updates = [item for item in data if is_newer(item.version)]
+            if not self.updates:
+                self.update_action.setText(tr('已是最新版本'))
+                return
+            latest = self.updates[0]
+            self.update_action.setText(tr('下载新版本 {version}…', version=latest.version))
+            self.update_action.triggered.disconnect()
+            self.update_action.triggered.connect(lambda: self.download_update(latest))
+        elif phase == 'progress':
+            done, total = data
+            percent = int(done * 100 / total) if total else 0
+            self.update_action.setText(tr('下载中 {percent}% · 点击取消', percent=percent))
+        elif phase == 'ready':
+            self.update_action.setText(tr('下载完成 · 点击打开文件夹'))
+            self.update_action.triggered.disconnect()
+            self.update_action.triggered.connect(lambda path=data: reveal(path))
+        elif phase == 'failed':
+            self.update_action.setText(data)
+            self.update_action.triggered.disconnect()
+            self.update_action.triggered.connect(self.check_updates)
+
+    def download_update(self, release):
+        if self.update_controller.busy:
+            self.update_controller.cancel()
+            self.reset_update_action()
+            return
+        self.update_action.setText(tr('准备下载…'))
+        self.update_controller.choose(release)
 
     def show_status(self, state):
         if state.get('active_peer'):
@@ -906,6 +961,7 @@ class MainWindow(QMainWindow):
             return
         self.closed = True
         self.timer.stop()
+        self.update_controller.cancel()
         if self.file_clipboard:
             self.file_clipboard.stop()
         self.sharing.stop()
