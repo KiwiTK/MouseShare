@@ -1,13 +1,13 @@
 ﻿#define AppName "MouseShare"
-#define AppVersion "0.8.42"
+#define AppVersion "0.8.43"
 #define SourceDir "..\dist\MouseShare"
 
 [Setup]
 AppId={{57978AB7-DA5B-46D8-BB3F-69D818F7EC10}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=makeSail
-AppPublisherURL=https://github.com/413180794/MouseShare
+AppPublisher=Kiwi
+AppPublisherURL=https://github.com/KiwiTK/MouseShare
 DefaultDirName={autopf}\MouseShare
 DefaultGroupName=MouseShare
 UninstallDisplayIcon={app}\MouseShare.exe

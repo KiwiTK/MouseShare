@@ -83,8 +83,9 @@ def test_installer_license_page_is_simplified_chinese():
     assert "Permission is hereby granted" not in text
     assert "THE SOFTWARE IS PROVIDED" not in text
     assert "简体中文译本" in text
-    assert "特此免费授予" in text
-    assert "版权所有" in text
+    assert "特此授予" in text
+    assert "免费" not in text
+    assert "版权所有 (c) 2026 Kiwi" in text
 
 
 def test_installer_tasks_two_and_three_are_unconditional():
