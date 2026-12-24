@@ -29,6 +29,7 @@ class BaseBackend:
         self.sharing_shortcuts_enabled = False
         self.switch_shortcut_enabled = False
         self.cursor_is_hidden = False
+        self.virtual_cursor_active = False
         self.recovered_releases = 0
         self._monitors, self.monitor_checked = [], 0
 
@@ -77,6 +78,10 @@ class BaseBackend:
 
     def cursor_hidden(self, hidden):
         self.cursor_is_hidden = bool(hidden)
+
+    def virtual_cursor(self, active, x, y):
+        """Draw a receiver-side cursor when the OS hides the pointer (no mouse)."""
+        self.virtual_cursor_active = bool(active)
 
     def focus_token(self):
         return None

@@ -456,9 +456,14 @@ class MainWindow(QMainWindow):
         self.dock_icon.setChecked(self.settings.get('dock_icon', False))
         self.dock_icon.setToolTip(tr('关闭后 MouseShare 只留在菜单栏，不占程序坞，也不会出现在 ⌘Tab 切换里。点菜单栏图标即可打开窗口。'))
         self.dock_icon.toggled.connect(set_dock_icon)
+        self.virtual_cursor = QCheckBox(tr('无物理鼠标时绘制虚拟光标'))
+        self.virtual_cursor.setChecked(self.settings.get("virtual_cursor", True))
+        self.virtual_cursor.setToolTip(tr('Windows 未连接任何物理鼠标时会隐藏指针，导致被控端看不到光标。开启后由 MouseShare 绘制光标；检测到物理鼠标时自动不启用，避免双光标。'))
         switches = [self.swap, self.startup, self.allow_locked]
         if sys.platform == 'darwin':
             switches.append(self.dock_icon)
+        if sys.platform == 'win32':
+            switches.append(self.virtual_cursor)
         body.addLayout(option_grid(switches))
         self.device_info = text_label(tr('设备指纹  {p0}', p0=self.identity.id[:16]), "hint")
         body.addWidget(self.device_info)
@@ -504,6 +509,7 @@ class MainWindow(QMainWindow):
                     sensitivity=self.speed.value(),
                     startup=self.startup.isChecked(), swap_ctrl_meta=self.swap.isChecked(),
                     allow_locked=self.allow_locked.isChecked(), dock_icon=self.dock_icon.isChecked(),
+                    virtual_cursor=self.virtual_cursor.isChecked(),
                     reclaim_on_input=self.reclaim.isChecked())
 
     def bind_settings_feedback(self):
@@ -512,7 +518,7 @@ class MainWindow(QMainWindow):
         for signal in (self.device_name.textChanged, self.side.currentIndexChanged,
                        self.speed.valueChanged,
                        self.startup.toggled, self.allow_locked.toggled, self.dock_icon.toggled,
-                       self.reclaim.toggled, self.swap.toggled):
+                       self.virtual_cursor.toggled, self.reclaim.toggled, self.swap.toggled):
             signal.connect(self.settings_changed)
         self.settings_changed()
 
@@ -795,7 +801,9 @@ class MainWindow(QMainWindow):
                   "error": self.backend.error,
                   "captured_moves": getattr(self.backend, "captured_moves", 0),
                   "cursor_shield": bool(getattr(getattr(self.backend, "_cursor_shield", None), "panels", [])),
-                  "cursor_shield_error": getattr(getattr(self.backend, "_cursor_shield", None), "detail", "")}
+                  "cursor_shield_error": getattr(getattr(self.backend, "_cursor_shield", None), "detail", ""),
+                  "virtual_cursor": bool(getattr(self.backend, "virtual_cursor_active", False)),
+                  "virtual_cursor_error": getattr(getattr(self.backend, "_virtual_cursor", None), "detail", "")}
         import time
         report.update(self.engine.health(), sampled_at=time.time(), recent_states=list(self.engine.health_transitions))
         path = self.settings.directory / "input-health.json"

@@ -234,6 +234,7 @@ class Engine:
         self.pending_events.clear()
         self.backend.capture(False)
         self.backend.cursor_hidden(False)
+        self.backend.virtual_cursor(False, 0, 0)
         try:
             self.backend.release_all()
         except OSError:
@@ -830,6 +831,7 @@ class Engine:
             self.backend.move(*self.remote_position)
             self.input_epoch += 1
             self.state, self.route_edge = 'receiving', None
+            self._sync_virtual_cursor()
             self.send({'type': 'entered'})
             return
         active = session is self.session or self.controller and key in self.participants
@@ -853,6 +855,7 @@ class Engine:
             self.backend.release_all()
             self.state = 'standby'
             self.backend.cursor_hidden(True)
+            self.backend.virtual_cursor(False, 0, 0)
         elif kind == 'route':
             self.route(message, session)
         elif kind == 'clipboard_action' and self.state == 'receiving':
@@ -905,6 +908,11 @@ class Engine:
         self.participants.add(key)
         self.begin(destination, message['edge'], ratio, keep_capture=True, point=mapped[2] if mapped else None)
 
+    def _sync_virtual_cursor(self):
+        active = (self.state == 'receiving'
+                  and bool(self.settings.get('virtual_cursor', True)))
+        self.backend.virtual_cursor(active, *self.remote_position)
+
     def remote_move(self, dx, dy):
         """Queue received motion instead of replaying every sample.
 
@@ -936,6 +944,7 @@ class Engine:
         bounds = self.backend.monitor_at((x, y)) if self.layout() else self.backend.bounds()
         self.remote_position = x, y
         self.backend.move(x, y)
+        self._sync_virtual_cursor()
         layout = self.layout()
         candidates = []
         for side in self.edge_candidates((x, y), bounds):

@@ -8,8 +8,10 @@ from .base import MARKER, BaseBackend
 from .keymap import HID_TO_WIN, WIN_SCANS
 from ..winrelay import LockedRelay, serialize_input
 from .windows_cursor import WindowsCursorShield
+from .windows_overlay_cursor import VirtualCursorOverlay
 
 BUTTON_VKS = {1: 0x01, 2: 0x02, 3: 0x04, 4: 0x05, 5: 0x06}
+SM_MOUSEPRESENT = 19
 
 U = C.WinDLL("user32", use_last_error=True)
 K = C.WinDLL("kernel32", use_last_error=True)
@@ -131,6 +133,8 @@ class WindowsBackend(BaseBackend):
         self.started = threading.Event()
         self.mouse_hook = self.key_hook = None
         self._cursor_shield = WindowsCursorShield()
+        self._virtual_cursor = VirtualCursorOverlay()
+        self._virtual_cursor_shown = False
         # Lock-screen relay: the engine flips relay_enabled when the user opts
         # in (allow_locked); desktop_live is refreshed by desktop_active().
         self.relay = LockedRelay()
@@ -145,6 +149,24 @@ class WindowsBackend(BaseBackend):
             # relay moves the real cursor instead, which the lock screen shows.
             return
         self._cursor_shield.set_enabled(hidden)
+
+    def virtual_cursor(self, active, x, y):
+        """Draw our own arrow when Windows hides the pointer on a mouse-less PC.
+
+        SM_MOUSEPRESENT is the same signal Windows uses to suppress the pointer:
+        gating on it avoids a double cursor whenever a physical mouse exists.
+        """
+        active = bool(active) and self.desktop_live and U.GetSystemMetrics(SM_MOUSEPRESENT) == 0
+        self.virtual_cursor_active = active
+        if active:
+            if self._virtual_cursor_shown:
+                self._virtual_cursor.move_to(x, y)
+            else:
+                self._virtual_cursor.show_at(x, y)
+                self._virtual_cursor_shown = True
+        elif self._virtual_cursor_shown:
+            self._virtual_cursor_shown = False
+            self._virtual_cursor.hide_overlay()
 
     def focus_token(self):
         hwnd = U.GetForegroundWindow()
@@ -252,6 +274,8 @@ class WindowsBackend(BaseBackend):
             self.running = False
             self.captured = False
             self._cursor_shield.set_enabled(False)
+            self._virtual_cursor_shown = False
+            self._virtual_cursor.hide_overlay()
             self.started.set()
 
     def capture(self, enabled):
