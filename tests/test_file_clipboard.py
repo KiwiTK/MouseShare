@@ -1,5 +1,6 @@
 """Local paste authorization and focus/clipboard/activity protection, with no OS injection."""
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from mouseshare.clipboard import ClipboardSync
 from mouseshare.config import Settings
 from mouseshare.engine import Engine
-from mouseshare.file_clipboard import FileClipboard
+from mouseshare.file_clipboard import STAGING_TTL, FileClipboard, staging_dir
 from mouseshare.input.base import NullBackend
 
 
@@ -196,3 +197,60 @@ def test_three_key_alias_and_altgr_character_are_distinct():
     for key in (224, 230, 25):
         backend.physical(dict(type='key', key=key, down=True))
     assert events[-1] == dict(type='key', key=25, down=True)
+
+
+def test_paste_stages_into_hidden_dir_and_cleans_up(hub, tmp_path):
+    control, peer, calls, messages, sequence, _, _ = hub
+    offer(hub)
+    control.action('paste')
+    request = next(m for m in messages if m['type'] == 'file_request')
+    auth = control.claim(peer.peer_id, request['offer'], request['request'])
+    assert auth['max_bytes'] == 100 * 1024**3
+    assert Path(auth['destination']).resolve() == staging_dir(tmp_path).resolve()
+    assert auth['destination'] != str(tmp_path.resolve())
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('staged paste payload')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(staged)]))
+    assert str(staged.resolve()) in control.staged
+    assert staged.exists()
+    control._cleanup_staged(now=time.monotonic() + STAGING_TTL + 1)
+    assert not staged.exists()
+    assert not control.staged
+
+
+def test_cleanup_only_removes_paths_inside_staging_root(hub, tmp_path):
+    control, peer, *_ = hub
+    outside = tmp_path / 'keep.txt'
+    outside.write_text('do not delete')
+    control._stage_paths([str(outside), str(staging_dir(tmp_path) / 'demo.txt')])
+    assert str(outside.resolve()) not in control.staged
+    control._cleanup_staged(force=True)
+    assert outside.exists()
+
+
+def test_stop_forces_staging_cleanup(hub, tmp_path):
+    control, peer, *_ = hub
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('forced cleanup')
+    control._stage_paths([str(staged)])
+    control.stop()
+    assert not staged.exists()
+    assert not control.staged
+
+
+def test_clipboard_change_cleans_staged_files_on_tick(hub, tmp_path):
+    control, peer, calls, messages, sequence, _, _ = hub
+    offer(hub)
+    control.action('paste')
+    request = next(m for m in messages if m['type'] == 'file_request')
+    control.claim(peer.peer_id, request['offer'], request['request'])
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('payload')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(staged)]))
+    assert str(staged.resolve()) in control.staged
+    sequence[0] += 1  # 用户随后复制了别的内容
+    control.tick()
+    assert not staged.exists()
+    assert not control.staged

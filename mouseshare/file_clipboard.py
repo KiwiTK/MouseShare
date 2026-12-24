@@ -1,4 +1,6 @@
 """On-demand file clipboard. A local paste intent authorizes exactly one transfer."""
+import os
+import shutil
 import threading
 import time
 import uuid
@@ -8,8 +10,20 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication
 
 from .clipboard import wayland_session
+from .config import data_dir
 from .engine import peer_id, supports
 from .i18n import exception_text, tr
+
+# 按需粘贴的文件先落在隐藏中转目录，粘贴后延时清理，避免污染可见接收目录。
+STAGING_TTL = 300.0
+
+
+def staging_dir(base=None):
+    path = Path(base) / 'paste-staging' if base is not None else data_dir() / 'paste-staging'
+    path.mkdir(parents=True, exist_ok=True)
+    if os.name != 'nt':
+        path.chmod(0o700)
+    return path
 
 
 class FileClipboard(QObject):
@@ -19,7 +33,8 @@ class FileClipboard(QObject):
         self.engine, self.backend = window.engine, window.backend
         self.sync, self.service = window.clipboard_sync, window.sharing
         self.local = None
-        self.offers, self.pending = {}, {}
+        self.offers, self.pending, self.staged = {}, {}, {}
+        self._staged_sequence = None
         self.lock = threading.RLock()
         self.copy_wait = None
         self.ready_sent = None
@@ -196,7 +211,8 @@ class FileClipboard(QObject):
             if pending.get('destination') or pending.get('prefetch'):
                 return dict(destination=pending.get('destination', ''),
                             max_bytes=64*1024**2 if pending.get('prefetch') else 100*1024**3)
-            return True
+            # 普通按需粘贴：落到隐藏中转目录，粘贴后延时清理，不污染可见接收目录。
+            return dict(destination=str(staging_dir(self.window.settings.directory)), max_bytes=100*1024**3)
 
     def transfer(self, event):
         token = event.get('request')
@@ -227,10 +243,13 @@ class FileClipboard(QObject):
             else:
                 self.sync.status(tr('文件已接收；窗口或操作已变化，可在传输记录中点「复制文件」再粘贴'))
             return
+        # 落地在隐藏中转目录，无论能否自动粘贴都登记延时清理。
+        self._stage_paths(event['paths'])
         if not self.unchanged(pending):
             self.sync.status(tr('文件已接收；窗口或操作已变化，可在传输记录中点「复制文件」再粘贴'))
             return
         self.sync.copy_files(event['paths'])
+        self._staged_sequence = self.sync.sequence()
         pending['sequence'] = self.sync.sequence()
         def paste():
             if self.unchanged(pending):
@@ -239,6 +258,53 @@ class FileClipboard(QObject):
             else:
                 self.sync.status(tr('文件已复制到剪贴板，可在目标窗口手动粘贴'))
         QTimer.singleShot(100, paste)
+
+    def _staging_root(self):
+        return staging_dir(self.window.settings.directory).resolve()
+
+    def _stage_paths(self, paths):
+        root = self._staging_root()
+        deadline = time.monotonic() + STAGING_TTL
+        with self.lock:
+            for raw in paths:
+                try:
+                    path = Path(raw).resolve()
+                    if path.is_relative_to(root):
+                        self.staged[str(path)] = deadline
+                except OSError:
+                    continue
+
+    def _clipboard_files(self):
+        try:
+            mime = QApplication.clipboard().mimeData()
+            if mime is not None and mime.hasUrls():
+                return {str(Path(u.toLocalFile()).resolve()) for u in mime.urls() if u.isLocalFile()}
+        except OSError:
+            pass
+        return set()
+
+    def _cleanup_staged(self, now=None, force=False, ignore_clipboard=False):
+        now = time.monotonic() if now is None else now
+        active = set() if ignore_clipboard else self._clipboard_files()
+        with self.lock:
+            expired = [p for p, deadline in self.staged.items()
+                       if p not in active and (force or deadline <= now)]
+            for p in expired:
+                self.staged.pop(p, None)
+        if not expired:
+            return
+        root = self._staging_root()
+        for raw in expired:
+            try:
+                path = Path(raw).resolve()
+                if not path.is_relative_to(root):
+                    continue
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                continue
 
     def tick(self):
         now = time.monotonic()
@@ -256,6 +322,12 @@ class FileClipboard(QObject):
                 self.pending.pop(key)
             for key in [k for k, p in self.pending.items() if self.window.network.peer_session(p['peer']) is None]:
                 self.pending.pop(key)
+        if (self.staged and self._staged_sequence is not None
+                and self.sync.sequence() != self._staged_sequence):
+            # 用户已另复制了别的内容：旧中转文件不再被剪贴板引用，立刻清理。
+            self._cleanup_staged(force=True)
+            self._staged_sequence = None
+        self._cleanup_staged(now)
         enabled = (self.allowed() and self.engine.available and self.engine.state in {'local', 'sending', 'receiving'}
                    and not getattr(self.backend, 'shortcut_grab_error', False))
         self.backend.sharing_shortcuts_enabled = bool(enabled)
@@ -275,3 +347,4 @@ class FileClipboard(QObject):
         self.backend.native_file_paste_ready = self.backend.sharing_shortcuts_enabled = False
         with self.lock:
             self.pending.clear()
+        self._cleanup_staged(force=True, ignore_clipboard=True)
