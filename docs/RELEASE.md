@@ -1,3 +1,15 @@
+MouseShare v0.8.42 · 无物理鼠标时绘制虚拟光标 / Virtual cursor on mouse-less Windows receivers
+
+- 修复 Windows 11 副机未插任何物理键鼠时，跨屏过去「鼠标能动、能点，但看不到指针」的问题：Windows 检测不到 HID 鼠标会主动隐藏指针，`SendInput` 只更新坐标、不负责绘制。现由接收端自绘一个带黑描边的白色箭头光标覆盖层，跟随注入坐标显示，点击穿透到下层真实窗口。
+- 触发条件与门控：共享设置 → 本机偏好新增「无物理鼠标时绘制虚拟光标」开关（仅 Windows 显示，默认开）；仅在 `GetSystemMetrics(SM_MOUSEPRESENT) == 0`（与 Windows 隐藏指针用同一信号）且处于接收控制时启用，检测到物理鼠标即自动停用，避免双光标。进入接收、移动、收回/待机与退出时同步显隐。
+- 定位用 `SetWindowPos` 按物理虚拟桌面像素摆放，绕开 Qt 逻辑坐标，适配高 DPI 与多显示器（含负坐标）；跨线程沿用 `WindowsCursorShield` 的信号队列模式，input-owner 线程不直接操作 Qt 窗口。
+- 诊断 `--diagnostics` 的 `input-health.json` 新增 `virtual_cursor` / `virtual_cursor_error` 字段，便于真机核对。
+- 纯用户态、免驱动、免管理员，与既有免驱动设计一致；全量 421 passed / 30 skipped、ruff 全绿；新增 4 个虚拟光标门控回归测试。
+
+**English** — Fixed the invisible pointer on Windows 11 receivers with no physical mouse attached: Windows suppresses drawing the hardware pointer without a HID mouse, while `SendInput` only moves coordinates. The receiver now draws a click-through arrow overlay at the injected position, gated by `SM_MOUSEPRESENT == 0` plus the receiving state, so a physical mouse never causes a double cursor. A new switch appears under Sharing settings on Windows only (default on); positioning uses physical virtual-desktop pixels via `SetWindowPos` for high-DPI and multi-monitor correctness. Diagnostics expose `virtual_cursor` / `virtual_cursor_error`. 421 passed / 30 skipped, 4 new regression tests.
+
+---
+
 MouseShare v0.8.41 · 中文许可协议与手动更新修复 / Chinese license text and manual-update fixes
 
 - Windows 安装向导第一页的**许可协议正文中文化**：新增 `packaging/LICENSE-zh.txt`（MIT 许可证简体中文译本，UTF-8 BOM + CRLF），`LicenseFile` 指向它；英文原文以 `LICENSE.txt` 随软件安装，法律效力不丢。此前框架文案已由语言包翻译，但协议正文来自独立的英文 `LICENSE` 文件，语言包管不到。
