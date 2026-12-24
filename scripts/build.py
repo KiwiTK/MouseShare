@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -146,6 +147,30 @@ def licenses(destination):
     shutil.copytree(ROOT / "licenses", destination / "upstream", dirs_exist_ok=True)
 
 
+def create_dmg(stage, target):
+    """Create the DMG, retrying transient hdiutil 'Resource busy' failures.
+
+    CI runners occasionally report Resource busy while Spotlight or a leftover
+    mount still holds the temporary volume; detach stale volumes and retry.
+    """
+    error = ""
+    for attempt in range(1, 5):
+        target.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["hdiutil", "create", "-volname", "MouseShare", "-srcfolder", str(stage),
+             "-ov", "-format", "UDZO", str(target)],
+            cwd=ROOT, capture_output=True, text=True)
+        if result.returncode == 0:
+            return
+        error = (result.stderr or result.stdout).strip()
+        log(f"hdiutil create failed (attempt {attempt}/4): {error}")
+        if "Resource busy" in error:
+            subprocess.run(["hdiutil", "detach", "/Volumes/MouseShare", "-force"],
+                           capture_output=True)
+        time.sleep(2 * attempt)
+    raise RuntimeError(f"hdiutil create failed: {error}")
+
+
 def main():
     os.chdir(ROOT)
     log("rendering icons")
@@ -210,9 +235,7 @@ def main():
         (stage / "Applications").symlink_to("/Applications")
         shutil.copyfile(ROOT / "docs/INSTALL-macOS.txt", stage / "INSTALL.txt")
         target = DIST / f"MouseShare-0.8.44-macOS-{platform.machine()}.dmg"
-        target.unlink(missing_ok=True)
-        run("hdiutil", "create", "-volname", "MouseShare", "-srcfolder", stage,
-            "-ov", "-format", "UDZO", target)
+        create_dmg(stage, target)
     elif sys.platform == "win32":
         licenses(DIST / "MouseShare/licenses")
         log("building the lock-screen service helper")
