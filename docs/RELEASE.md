@@ -1,3 +1,21 @@
+MouseShare v0.8.56 · 打通副 Mac / 副 Win 往主 Win 拖拽的完整跨屏闭环 / Complete the secondary-to-hub cross-screen drag handoff
+
+v0.8.51～v0.8.55 一直在修「按键状态判活」，但真实日志表明副机武装成功、光标也到达边缘，文件仍过不去。本版定位到真正的结构性根因：收发两侧的边缘路由不对称——主 Win 作为 controller 时靠本地 `Engine.physical()` 过屏，副机处于 `receiving` 状态时却走 `Engine.flush_remote_move()`，其中的 `not injected_buttons` 门槛会在主 Win 注入左键启动 Finder / Explorer 原生拖拽后永久拦住 `route` / `return`，指针再也回不到主 Win，自然也就没有后续的松手与投递。
+
+- **引擎边缘路由**：已武装跨屏拖拽时，允许注入的左键不阻断 `receiving` 侧边缘路由；`route` 与 `return` 两条交接路径都会发出 `drag_crossed_out`；主 Win 恢复 `local` 后物理松手发出 `local_button_up`。
+- **源端跨屏交接**：`EdgePortal` 在 `receiving` 状态可用 `injected_buttons` 兜底武装；跨回主 Win 后立即发布定向 offer 并发送 `drag_enter(external=True)`；收到 `drag_end` 后清理会话，跨出后不再因按键失真误取消。
+- **目标端投递**：`CrossScreenDrop` 在主 Win 显示对端文件预览，等**本机物理松手**时按当前光标落点投递，并回发 `drag_end` 让副机结束 OS 拖拽会话；协议白名单新增 `drag_end`，`drag_enter` 支持可选 `offer` / `external`。
+- 验证：全量 526 passed / 30 skipped，ruff 全绿；新增 `tests/test_receiving_drag_to_controller.py`，用两台真实 TLS 引擎端到端跑通 `return` 与 `route` 两条交接路径。**需两端同时升级本版生效**。共享麦克风排下一版本。
+
+**English** — Releases v0.8.51–v0.8.55 kept chasing button-state detection, but real logs showed that even after arming succeeded and the cursor reached the screen edge, files still failed to arrive. The actual root cause is a structural asymmetry in edge routing: when the hub Windows PC is the controller, crossing is decided by local `Engine.physical()`, whereas a secondary machine in `receiving` state goes through `Engine.flush_remote_move()`, whose `not injected_buttons` gate permanently blocks `route`/`return` once the hub injects button 1 to start a native Finder/Explorer drag. The pointer can never return to the hub, so no release or drop ever follows.
+
+- **Engine**: while an armed cross-screen drag is active, an injected left button no longer blocks `receiving`-side edge routing; both `route` and `return` handoffs emit `drag_crossed_out`, and a physical button-up in `local` state emits `local_button_up`.
+- **Source**: `EdgePortal` can arm using `injected_buttons` while `receiving`, publishes a targeted offer and sends `drag_enter(external=True)` as soon as the pointer crosses back to the hub, and clears on `drag_end`; after crossing out it no longer cancels on unreliable button readings.
+- **Target**: `CrossScreenDrop` shows a preview of the incoming files on the hub and delivers them at the current cursor on **local physical release**, replying with `drag_end` so the secondary ends its OS drag session. Protocol now allows `drag_end` and optional `offer`/`external` on `drag_enter`.
+- Verified with 526 passed / 30 skipped, ruff clean, plus two new end-to-end tests over real dual TLS engines covering both `return` and `route` handoffs. **Both ends must run v0.8.56.** Microphone sharing is planned for the next release.
+
+---
+
 MouseShare v0.8.55 · 修复副 Mac Finder 拖拽期按键状态失真导致武装被静默取消 / Keep macOS armed drags alive through Finder's drag session
 
 v0.8.54 的日志显示副 Mac 的 `NSDragPboard` 兜底武装已成功，但 0.3 秒后 `armed-move` 打点出现 `buttons=[] native=0`，`refresh()` 误判鼠标已松手并在 0.18 秒后静默 `cancel()` 武装；此后光标采样与引擎跨屏判定全部停止，文件始终过不去。本版修复按键状态来源并补全取消诊断。
