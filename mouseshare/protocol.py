@@ -99,10 +99,15 @@ def valid_input(message):
     if kind == 'drag_enter':
         # oink-style Announced/Offered: the receiver shows a drag preview as
         # soon as the pointer crosses, long before any bytes are requested.
+        # 'external' marks a drag that crossed out of a receiving peer: the
+        # controlling machine's physical button-up completes it, so 'offer'
+        # rides along with the announcement.
         names = message.get('names')
         return (token('drop') and type(message.get('count')) is int and 1 <= message['count'] <= 4096
                 and isinstance(names, list) and 1 <= len(names) <= 12
-                and all(isinstance(n, str) and 1 <= len(n) <= 255 and not any(ord(c)<32 for c in n) for n in names))
+                and all(isinstance(n, str) and 1 <= len(n) <= 255 and not any(ord(c)<32 for c in n) for n in names)
+                and ('offer' not in message or token('offer'))
+                and ('external' not in message or type(message['external']) is bool))
     if kind == 'drag_drop':
         names = message.get('names')
         return (token('drop') and type(message.get('count')) is int and 1 <= message['count'] <= 4096
@@ -112,7 +117,7 @@ def valid_input(message):
                 # it a receiver with several peers picks "the newest offer",
                 # which on the hub is often a copy made by a different machine.
                 and ('offer' not in message or token('offer')))
-    if kind in {'drag_release', 'drag_cancel'}:
+    if kind in {'drag_release', 'drag_cancel', 'drag_end'}:
         return token('drop')
     if kind == 'audio_role':
         return (message.get('role') in {'off', 'input', 'output', 'local'} and token('target', 64)

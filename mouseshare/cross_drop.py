@@ -30,12 +30,20 @@ class CrossScreenDrop(QObject):
         self.window = window
         self.preview = DragPreview()
         self.delivered = False
+        self.awaiting_local_release = False
         self.source = None
         self.offer = ''
         self.token = ''
         self.drop = None
 
     def handle_event(self, event):
+        if event.get('type') == 'local_button_up':
+            # A drag that crossed out of a receiving peer comes home with the
+            # controlling machine's pointer; its physical release is the drop.
+            if self.awaiting_local_release and not self.delivered:
+                self._notify_remote_end()
+                self._dispatch()
+            return
         if event.get('type') != 'control_message':
             return
         message = event.get('message') or {}
@@ -44,18 +52,21 @@ class CrossScreenDrop(QObject):
         source = peer_id(session)
         if kind == 'drag_enter':
             self.delivered = False
+            self.awaiting_local_release = bool(message.get('external'))
             self.source = session
-            self.offer = ''
+            self.offer = message.get('offer') or ''
             self.drop = None
             self.token = message.get('drop') or ''
             self.preview.show_files(message.get('names') or [], message.get('count') or 0)
             log('recv drag_enter', peer=source, drop=self.token,
-                names=message.get('names'), count=message.get('count'))
+                names=message.get('names'), count=message.get('count'),
+                external=self.awaiting_local_release, offer=self.offer)
             self._status(tr('文件正拖入本机，松手即放到鼠标位置'))
             return
         if kind == 'drag_cancel':
             log('recv drag_cancel', peer=source, drop=message.get('drop'))
             self._finish_preview()
+            self.awaiting_local_release = False
             self.source, self.offer, self.drop = None, '', None
             return
         if kind == 'drag_drop':
@@ -89,6 +100,7 @@ class CrossScreenDrop(QObject):
             self._finish_preview()
             return
         self.delivered = True
+        self.awaiting_local_release = False
         self.drop = capture_drop_target()
         log('dispatch', peer=peer_id(self.source), drop=self.token,
             offer=self.offer, target=self.drop)
@@ -104,6 +116,14 @@ class CrossScreenDrop(QObject):
             target=self.drop)
         control.action('paste', offer=self.offer or None, session=self.source,
                        drop=self.drop)
+
+    def _notify_remote_end(self):
+        """Tell the source machine its OS drag session can be cleaned up."""
+        if self.source and self.source.connected and self.token:
+            try:
+                self.source.send(dict(type='drag_end', drop=self.token))
+            except (OSError, ValueError):
+                pass
 
     def _finish_preview(self):
         self.preview.hide_preview()

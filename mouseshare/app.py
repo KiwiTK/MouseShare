@@ -260,8 +260,10 @@ class MainWindow(QMainWindow):
             self.file_clipboard.handle_event(event)
         if getattr(self, 'cross_drop', None):
             self.cross_drop.handle_event(event)
-        if event.get('type') == 'drag_release' and getattr(self, 'edge_portal', None):
-            self.edge_portal.handle_event(event)
+        if getattr(self, 'edge_portal', None):
+            if (event.get('type') in {'drag_release', 'drag_crossed_out'}
+                    or (event.get('message') or {}).get('type') == 'drag_end'):
+                self.edge_portal.handle_event(event)
         self.audio_share.handle_event(event)
         if event['type'] == 'peer_connected':
             self.refresh_peers()

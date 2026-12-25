@@ -347,6 +347,11 @@ class EdgePortal(QObject):
         self._native_drag_generation = None
         self._native_cursor = None
         self._armed_at = 0.0
+        # Set when a drag armed on a receiving machine has crossed back to the
+        # controlling peer. That peer's physical button-up (not our button
+        # state) ends the drag; meanwhile keep the armed paths alive.
+        self._awaiting_remote_release = False
+        self._crossed_out_at = 0.0
         self.cooldown = 0
         self.preview_deadline = 0
         self.timer = QTimer(self)
@@ -388,6 +393,17 @@ class EdgePortal(QObject):
         the drag loop, so Qt never clears the left button until the drag ends,
         which is exactly what kept the drop from ever being delivered.
         """
+        message = event.get('message') or {}
+        if message.get('type') == 'drag_end' and self._awaiting_remote_release:
+            # The controller has delivered (or dismissed) the drag; our OS
+            # drag session was already ended by Engine.release() -> release_all().
+            log('source drag_end', drop=message.get('drop'))
+            self._awaiting_remote_release = False
+            self.cancel()
+            return
+        if event.get('type') == 'drag_crossed_out':
+            self.publish_cross_drag()
+            return
         if event.get('type') != 'drag_release':
             return
         log('source button release', active=self.active, handoff=self._in_handoff(),
@@ -415,6 +431,40 @@ class EdgePortal(QObject):
                 drop=self.drag_token, count=len(self.drag_paths), names=names)
         except (OSError, ValueError) as exc:
             log('source drag_enter failed', error=repr(exc))
+
+    def publish_cross_drag(self):
+        """Hand an armed drag from a receiving machine to its controller.
+
+        Here the local machine was receiving input: the controller injected
+        button 1 to start our native drag, and now its own physical pointer has
+        crossed back onto the controller's screen. Engine.release() has already
+        sent us 'release' and ended our OS drag session; the controller's
+        physical button-up is the only remaining release signal. Publish the
+        offer now and announce an external drag so the controller shows the
+        preview and delivers at its own pointer when the user lets go.
+        """
+        if not self.active or not self.drag_paths or not self.session or not self.session.connected:
+            return
+        self._awaiting_remote_release = True
+        self._crossed_out_at = time.monotonic()
+        offer_id = ''
+        control = getattr(self.window, 'file_clipboard', None)
+        if control and control.allowed():
+            try:
+                offer_id = control.offer_files(self.drag_paths, sessions=[self.session], drag=True)
+            except (OSError, ValueError) as exc:
+                log('source external offer failed', error=repr(exc))
+        names = [Path(p).name for p in self.drag_paths[:12]]
+        message = dict(type='drag_enter', drop=self.drag_token,
+                       count=len(self.drag_paths), names=names, external=True)
+        if offer_id:
+            message['offer'] = offer_id
+        try:
+            self.session.send(message)
+            log('source drag_enter external', peer=self.session.peer_id,
+                drop=self.drag_token, count=len(self.drag_paths), offer=offer_id, names=names)
+        except (OSError, ValueError) as exc:
+            log('source drag_enter external failed', error=repr(exc))
 
     def cancel_drag(self):
         if self.drag_entered and self.session and self.session.connected:
@@ -549,7 +599,7 @@ class EdgePortal(QObject):
         the same protocol-level drag without relying on Qt hit testing.
         """
         if (self.active or self.previewing or self.submitted or not self.eligible()
-                or self.window.engine.state != 'local'):
+                or self.window.engine.state not in {'local', 'receiving'}):
             return False
         board = mac_drag_board()
         if board is None:
@@ -558,10 +608,20 @@ class EdgePortal(QObject):
         if not callable(change_count):
             return False
         change = change_count()
-        if not native_button_held():
+        # On a receiving machine the button is injected by the controller and
+        # a Finder NSDraggingSession hides it from native_button_held() anyway;
+        # injected_buttons is the reliable signal there.
+        injected_held = 1 in getattr(self.window.backend, 'injected_buttons', set())
+        holding = native_button_held() or injected_held
+        if not holding:
             # Baseline for the next press: stale pasteboard content from a
             # previous drag must not arm an unrelated button-held crossing.
-            self._native_drag_generation = change
+            # On a receiving machine the button press arrives as an injected
+            # event with an already-bumped drag board, so consuming the current
+            # generation here would swallow the real drag before the injected
+            # button is observed.
+            if self.window.engine.state != 'receiving':
+                self._native_drag_generation = change
             return False
         if change is None or self._native_drag_generation == change:
             return False
@@ -569,8 +629,12 @@ class EdgePortal(QObject):
         if not paths:
             return False
         keys = {peer for peer, _, _ in regions}
+        controller = getattr(self.window.engine, 'session', None)
         selected = getattr(self.window.network.session, 'peer_id', '')
-        key = selected if selected in keys else next(iter(keys), '')
+        key = (getattr(controller, 'peer_id', '')
+               if self.window.engine.state == 'receiving' and controller else '')
+        if key not in keys:
+            key = selected if selected in keys else next(iter(keys), '')
         session = self.window.network.peer_session(key)
         if session is None or key not in keys:
             log('native drag arm no target', keys=sorted(k[:8] for k in keys),
@@ -654,11 +718,17 @@ class EdgePortal(QObject):
                          or 1 in getattr(self.window.backend, 'injected_buttons', set()))
         qt_held = bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton)
         native_held = native_button_held()
-        held = physical_held or qt_held or native_held
+        injected_held = 1 in getattr(self.window.backend, 'injected_buttons', set())
+        held = physical_held or qt_held or native_held or injected_held
         # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
         # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
         # 交接期间（pending/sending）跳过下面的 eligible/context 检查，否则
         # 状态一变就会把 drag_paths 清掉，拖拽永远不投递。
+        if self._awaiting_remote_release:
+            if (now - self._crossed_out_at > 30 or not self.session
+                    or not self.session.connected):
+                self.cancel()
+            return
         if self._in_handoff():
             if not self.session or not self.session.connected:
                 self.cancel()
@@ -722,7 +792,7 @@ class EdgePortal(QObject):
             if not alive:
                 if self.released_at is None:
                     log('drag arm hold lost', physical=physical_held, qt=qt_held,
-                        native=native_held, board=board_active,
+                        native=native_held, injected=injected_held, board=board_active,
                         armed_age=round(now - getattr(self, '_armed_at', 0.0), 2),
                         state=self.window.engine.state,
                         generation=self._native_drag_generation)
@@ -860,6 +930,8 @@ class EdgePortal(QObject):
         self._crossed_at = 0.0
         self._native_cursor = None
         self._armed_at = 0.0
+        self._awaiting_remote_release = False
+        self._crossed_out_at = 0.0
         self.control_context = None
         self._handoff_notified = False
         self.cooldown = time.monotonic()+.3

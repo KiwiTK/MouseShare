@@ -18,7 +18,9 @@ A, B, C = (letter*64 for letter in 'abc')
 
 
 @pytest.fixture
-def portal(tmp_path):
+def portal(tmp_path, monkeypatch):
+    # Keep the Qt-sensor tests independent of the host's NSDragPboard.
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_drag_board', lambda: None)
     app = QApplication.instance() or QApplication([])
     window = QWidget()
     window.settings = Settings(tmp_path)

@@ -395,18 +395,22 @@ def test_native_drag_arm_requires_a_drag_board(rig, monkeypatch):
     assert rig.portal.drag_paths is None
 
 
-def test_native_drag_arm_ignores_injected_button_while_receiving(rig, monkeypatch, tmp_path):
-    """A peer driving our mouse must not arm a stale NSDragPboard item."""
+def test_native_drag_arm_uses_injected_button_while_receiving(rig, monkeypatch, tmp_path):
+    """A peer dragging our mouse can arm a real NSDragPboard drag, but not a stale one."""
     source = tmp_path / 'photo.png'
     source.write_text('x', encoding='utf-8')
     _fake_drag_board(monkeypatch, [str(source)], 33)
+    monkeypatch.setattr('mouseshare.drop_overlay.native_button_held', lambda: False)
     regions = [(rig.peer.peer_id, 'right', None)]
     rig.window.engine.state = 'receiving'
-    assert not rig.portal.arm_from_native_drag(regions)
-    assert rig.portal.drag_paths is None
-    rig.window.engine.state = 'local'
+    assert not rig.portal.arm_from_native_drag(regions), 'button not held must not arm'
+    rig.window.backend.injected_buttons = {1}
     assert rig.portal.arm_from_native_drag(regions)
     assert rig.portal.drag_paths == [str(source)]
+    rig.portal.cancel()
+    rig.window.backend.injected_buttons = set()
+    rig.window.engine.state = 'local'
+    assert not rig.portal.arm_from_native_drag(regions)
 
 
 def test_native_cursor_pump_feeds_moves_when_the_hid_tap_is_silent(rig, monkeypatch, tmp_path):

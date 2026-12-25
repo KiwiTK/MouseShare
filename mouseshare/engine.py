@@ -692,6 +692,12 @@ class Engine:
                               f"buttons={sorted(self.backend.buttons)} target={target[0][:8]} side={target[1]}")
         elif kind in {'key', 'button'}:
             self.edge_target = None
+            # A drag that started on the peer and crossed back to this machine
+            # is completed by a physical button-up on *this* desktop, not by a
+            # remote drag_release frame. Let the receiver deliver at the exact
+            # pointer position instead of waiting for a frame nobody sends.
+            if kind == 'button' and event.get('button') == 1 and event.get('down') is False:
+                self.auxiliary(dict(type='local_button_up'))
 
     def begin(self, session, side, ratio, *, keep_capture=False, point=None):
         self.handoff_attempts += 1
@@ -850,7 +856,7 @@ class Engine:
             self.apply_layout(message['layout'], session)
             return
         if kind in {'file_offer', 'file_clear', 'file_request', 'file_error',
-                    'drag_enter', 'drag_drop', 'drag_release', 'drag_cancel', 'audio_role'}:
+                    'drag_enter', 'drag_drop', 'drag_release', 'drag_cancel', 'drag_end', 'audio_role'}:
             self.auxiliary(dict(type='control_message', session=session, message=message))
             return
         if kind == 'enter':
@@ -911,7 +917,14 @@ class Engine:
                 mapped = neighbor(layout['nodes'], key, OPPOSITE[self.handoff_side], ratio)
                 ratio = mapped[1] if mapped and mapped[0] == self.local_id else self.handoff_ratio
             prior = self.state
+            leaving_drag = prior == 'receiving' and bool(self.cross_drag and self.cross_drag())
             self.release(self.controller, return_ratio=ratio)
+            if leaving_drag:
+                # The controller has taken the pointer back while our OS drag
+                # session was armed. Control now lives on the far machine, so
+                # the far machine's button-up is the only release signal; tell
+                # the local portal to publish the drag to it.
+                self.auxiliary(dict(type='drag_crossed_out'))
             if prior == 'pending':
                 # Our handoff was refused. A receiving side has controller=False,
                 # so release() stays silent — the peer then keeps the handoff it
@@ -1021,7 +1034,14 @@ class Engine:
             target = mapped[:2] if mapped else None
             if outward and (target if layout else side == self.incoming_edge):
                 candidates.append((side, ratio, target))
-        if len(candidates) == 1 and not self.backend.injected_keys and not self.backend.injected_buttons:
+        # A native file drag on this receiving machine was started by the
+        # controlling peer injecting button 1. That injected button must not
+        # veto routing the pointer back across the edge — this is exactly why
+        # secondary -> hub drags never left the secondary screen while hub ->
+        # secondary drags worked fine.
+        armed_drag = bool(self.cross_drag and self.cross_drag())
+        blocking_buttons = (self.backend.injected_buttons - {1}) if armed_drag else self.backend.injected_buttons
+        if len(candidates) == 1 and not self.backend.injected_keys and not blocking_buttons:
             side, ratio, target = candidates[0]
             contact = (side, target[0] if target else '')
             if self.route_edge != contact:
@@ -1034,6 +1054,8 @@ class Engine:
                 elif side == self.incoming_edge:
                     self.send(dict(type='return', position=ratio))
                     self.release(False)
+                    if armed_drag:
+                        self.auxiliary(dict(type='drag_crossed_out'))
         else:
             self.route_edge = None
 
