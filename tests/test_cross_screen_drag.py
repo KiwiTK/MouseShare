@@ -433,3 +433,12 @@ def test_native_cursor_pump_feeds_moves_when_the_hid_tap_is_silent(rig, monkeypa
     rig.portal._pump_native_drag_cursor(now)
     assert len(moves) == 1
     assert moves[0]['x'] == 1910.0 and moves[0]['dx'] == 30.0
+
+
+def test_native_cursor_pump_is_inert_without_a_cursor_source(rig, monkeypatch):
+    """Non-macOS hosts have no Quartz cursor position and must never synthesize moves."""
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_cursor_position', lambda: None)
+    moves = []
+    monkeypatch.setattr(rig.window.engine, 'physical', moves.append, raising=False)
+    rig.portal._pump_native_drag_cursor(0.0)
+    assert moves == []

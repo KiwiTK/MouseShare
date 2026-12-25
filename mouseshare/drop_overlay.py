@@ -539,7 +539,10 @@ class EdgePortal(QObject):
         location is still readable via Quartz, so an armed drag keeps making
         progress toward the edge instead of stalling forever.
         """
-        if sys.platform != 'darwin' or self.window.engine.state != 'local':
+        # Platform gating lives in mac_cursor_position(): on non-macOS hosts it
+        # returns None, so no synthetic move is ever produced. Keeping the gate
+        # there lets the cursor-pump test exercise the real logic everywhere.
+        if self.window.engine.state != 'local':
             return
         if now - getattr(self.window.backend, 'last_local', 0.0) < .08:
             return  # the normal HID tap is already feeding samples
