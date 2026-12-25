@@ -12,7 +12,7 @@ import mouseshare.audio as audio_module
 from mouseshare.audio import (CHANNELS, CHUNK_BYTES, ROLES, SAMPLE_RATE, AudioShare,
                               capability, valid_role)
 from mouseshare.audio_capture import (AudioCaptureError, MacScreenCapture,
-                                      float_to_pcm16, create_capture)
+                                      float_to_pcm16, create_capture, loopback_microphone)
 from mouseshare.audio_playback import (MAX_BUFFERED_CHUNKS, MAX_PLAYER_BLOCKSIZE,
                                         SpeakerPlayback, player_blocksize)
 from mouseshare.audio_ui import AudioPanel
@@ -335,3 +335,33 @@ def test_player_blocksize_fits_coreaudio_range():
     assert player_blocksize(SAMPLE_RATE) == MAX_PLAYER_BLOCKSIZE == 512
     assert player_blocksize(8000) == 160
     assert 14 <= player_blocksize(SAMPLE_RATE) <= 512
+
+
+def test_windows_loopback_microphone_prefers_same_speaker():
+    speaker = SimpleNamespace(name='Speakers (Realtek Audio)')
+
+    class FakeSC:
+        def __init__(self):
+            self.lookup = []
+
+        def all_microphones(self, include_loopback=False):
+            assert include_loopback
+            return [SimpleNamespace(name='Microphone Array', isloopback=False),
+                    SimpleNamespace(name=speaker.name, isloopback=True)]
+
+        def get_microphone(self, name, include_loopback=False):
+            self.lookup.append(name)
+            return SimpleNamespace(name=name, isloopback=True, fallback=True)
+
+    sc = FakeSC()
+    picked = loopback_microphone(sc, speaker)
+    assert picked.isloopback and picked.name == speaker.name
+    assert not sc.lookup
+
+    class EmptySC(FakeSC):
+        def all_microphones(self, include_loopback=False):
+            return []
+
+    sc = EmptySC()
+    picked = loopback_microphone(sc, speaker)
+    assert picked.fallback and sc.lookup == [speaker.name]
