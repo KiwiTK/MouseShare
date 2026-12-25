@@ -1,3 +1,16 @@
+MouseShare v0.8.53 · 副 Mac / 副 Win 往主 Win 拖拽源端兜底武装 / Arm cross-screen drags on secondary macOS and Windows hosts
+
+本版针对 v0.8.52 实测仍存在的「副往主拖不过去」：诊断日志显示副 Mac 的 Finder 原生拖拽从未触发 Qt `Tool` 感应带、副 Win 在 `receiving` 状态下建立的武装被引擎状态变化立刻取消。两处都在源端修复，接收端与 Mac 落点逻辑保持不变。
+
+- **副 Mac → 主 Win（NSDragPboard 兜底武装）**：感应带没有收到 `dragEnterEvent` 时，主动从 `NSDragPboard` 读取 Finder 正在拖拽的文件路径，结合系统级鼠标按键状态和边缘区域主动 `begin_drag()`；用 `changeCount` 识别拖拽板内容代次，避免把上一次拖拽的残留内容误武装。
+- **副 Win → 主 Win（保住武装 + HID 按键兜底）**：已武装的跨屏拖拽不再被 hub 进入导致的 `flow` / `control_context` 变化提前 `cancel()`；Windows OLE 拖拽期间用 `GetAsyncKeyState(0x01)` 兜底上报左键，避免 raw-input 间歇漏报导致感应带消失或拖拽被拒。
+- **诊断补全**：新增 `native drag arm` / `sensor dragEnter` / `begin_drag refused` / `drag arm canceled` 等打点，下一版若仍复现可直接从 `drag-diagnostics.txt` 定位拦截点。
+- 验证：新增 5 项源端兜底与状态容忍测试；全量 514 passed / 30 skipped，ruff 全绿。共享麦克风仍按计划后置。
+
+**English** — Fixes the remaining "drag from a secondary machine to the hub Windows PC" failure in v0.8.52. Diagnostics showed that Finder's native drag on a secondary Mac never reaches the Qt `Tool` sensor, while on a secondary Windows PC a drag armed during `receiving` was immediately cancelled as the engine's `flow` changed. On macOS, the source now falls back to `NSDragPboard` plus system-level button state to arm the drag, guarded by `changeCount` so stale pasteboard contents cannot trigger it. On Windows, armed drags survive engine `flow` changes and `GetAsyncKeyState(0x01)` keeps the left button reported throughout an OLE drag. Extra diagnostic lines pinpoint arming and refusal reasons. 514 passed / 30 skipped, ruff clean. Microphone sharing stays deferred.
+
+---
+
 MouseShare v0.8.52 · 跨屏拖拽落点在松手瞬间锁定、副往主 offer 抗剪贴板抖动 / Capture the drop target at release, keep drag offers alive
 
 本版继续修 v0.8.51 实测仍失败的两处：副设备往主 Win 拖不过去、Mac 上落点始终在桌面（即使松手时指针在访达文件夹窗口上方）。
