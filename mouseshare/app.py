@@ -258,9 +258,16 @@ class MainWindow(QMainWindow):
             self.share_panel.update_recipients()
 
     def sharing_allowed(self, kind):
-        session = self.network.session
-        return bool(session and session.connected and "sharing-v1" in getattr(session, "peer_features", [])
-                    and not self.engine.paused and not self.engine.system_blocked)
+        if self.engine.paused or self.engine.system_blocked:
+            return False
+        if kind == 'files':
+            # Dropping onto the edge still targets the peer under the cursor.
+            session = self.network.session
+            return bool(session and session.connected
+                        and "sharing-v1" in getattr(session, "peer_features", []))
+        # Clipboard is fanned out to every peer, so one disconnected/legacy
+        # session must not disable sharing with the others.
+        return bool(self.sharing.clipboard_peers())
 
     def sharing_event(self, event):
         if self.closed:
@@ -270,8 +277,9 @@ class MainWindow(QMainWindow):
             if getattr(self, 'file_clipboard', None):
                 self.file_clipboard.transfer(event)
         elif event['type'] == 'clipboard' and self.clipboard_sync:
-            if event.get('control') is self.network.session:
-                self.clipboard_sync.apply(event['payload'])
+            # Relay duplicates are already filtered by the sharing service, so any
+            # connected peer's copy applies regardless of which one is under the cursor.
+            self.clipboard_sync.apply(event['payload'])
         elif event['type'] == 'clipboard_status':
             self.share_panel.status.setText(event['text'])
 

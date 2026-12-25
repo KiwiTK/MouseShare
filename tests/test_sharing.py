@@ -268,10 +268,10 @@ def test_local_paste_destination_never_comes_from_peer_manifest(pair, tmp_path):
     assert not list(selected.glob('.mouseshare-*'))
 
 
-def test_authorization_limit_rejects_transfer_before_writing_bytes(pair, tmp_path):
+def test_prefetch_limit_rejects_transfer_before_writing_bytes(pair, tmp_path):
     (a, send, ae, _), (b, receive, be, _) = pair
     source = tmp_path/'file.txt'
-    source.write_bytes(b'larger than the authorized allowance')
+    source.write_bytes(b'larger than the local prefetch allowance')
     receive.authorize_request = lambda *args: dict(destination='', max_bytes=1)
     job = send.send_files([source], peer_id=b.identity.id, request='a'*32, offer='b'*32, clipboard=True)
     wait_for(lambda: send.jobs[job].status in {'complete', 'rejected', 'error'})
