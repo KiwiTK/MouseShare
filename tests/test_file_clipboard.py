@@ -140,17 +140,36 @@ def test_three_computer_paste_uses_latest_offer_even_when_controller_is_an_older
     assert request['offer'] == 'c'*32
 
 
-def test_legacy_prefetch_setting_never_starts_an_automatic_transfer(hub, tmp_path):
-    """预先接收已移除：旧配置残留时收到 offer 也只同步元数据，文件仍按需取回。"""
-    control, peer, calls, messages, *_ = hub
+def test_prefetch_populates_real_file_clipboard_without_synthetic_paste(hub, tmp_path):
+    control, peer, calls, messages, sequence, _, _ = hub
     control.window.settings.set(file_clipboard_prefetch=True)
     offer(hub)
-    assert not any(m['type'] == 'file_request' for m in messages)
-    assert not calls and not control.pending
-    control.action('paste')
     request = next(m for m in messages if m['type'] == 'file_request')
     authorization = control.claim(peer.peer_id, request['offer'], request['request'])
-    assert authorization == dict(destination=str(staging_dir(tmp_path)), max_bytes=100*1024**3)
+    assert authorization == dict(destination='', max_bytes=64*1024**2)
+    file = tmp_path/'received.txt'
+    file.write_text('complete, hash-verified transfer')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(file)]))
+    assert [Path(url.toLocalFile()) for url in control.sync.clipboard.mime.urls()] == [file]
+    assert not calls
+
+
+@pytest.mark.parametrize('change', ['clipboard', 'disabled', 'new-offer'])
+def test_prefetch_never_replaces_newer_local_content(hub, tmp_path, change):
+    control, peer, _, messages, sequence, _, _ = hub
+    control.window.settings.set(file_clipboard_prefetch=True)
+    offer(hub)
+    request = next(m for m in messages if m['type'] == 'file_request')
+    if change == 'clipboard':
+        sequence[0] += 1
+    elif change == 'disabled':
+        control.window.settings.set(file_clipboard_prefetch=False)
+    else:
+        control.offers[peer.peer_id]['id'] = 'c'*32
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(tmp_path/'file')]))
+    assert not control.sync.clipboard.mime.hasUrls()
 
 
 def test_explicit_folder_is_local_and_bound_to_one_transfer(hub, tmp_path):
@@ -235,61 +254,3 @@ def test_clipboard_change_cleans_staged_files_on_tick(hub, tmp_path):
     control.tick()
     assert not staged.exists()
     assert not control.staged
-
-
-def test_second_paste_never_keeps_stale_files_that_force_numbered_names(hub, tmp_path, monkeypatch):
-    monkeypatch.setattr('mouseshare.file_clipboard.activate_window_at_cursor', lambda: False)
-    control, peer, calls, messages, *_ = hub
-    offer(hub)
-    control.action('paste')
-    request = next(m for m in messages if m['type'] == 'file_request')
-    control.claim(peer.peer_id, request['offer'], request['request'])
-    staged = staging_dir(tmp_path) / 'demo.txt'
-    staged.write_text('first attempt that never pasted')
-    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
-                          direction='receive', status='complete', paths=[str(staged)]))
-    assert staged.exists()
-    control.action('paste')  # 用户再按一次 Ctrl+V
-    second = next(m for m in reversed(messages) if m['type'] == 'file_request')
-    control.claim(peer.peer_id, second['offer'], second['request'])
-    assert not staged.exists(), '旧中转文件必须清掉，否则接收端会改名成 demo（1）'
-    assert not control.staged
-
-
-def test_paste_cleans_staging_shortly_after_injection(hub, tmp_path, monkeypatch):
-    from PySide6.QtTest import QTest
-    monkeypatch.setattr('mouseshare.file_clipboard.activate_window_at_cursor', lambda: False)
-    monkeypatch.setattr('mouseshare.file_clipboard.PASTE_CLEANUP_MS', 20)
-    control, peer, calls, messages, _, _, app = hub
-    offer(hub)
-    control.action('paste')
-    request = next(m for m in messages if m['type'] == 'file_request')
-    control.claim(peer.peer_id, request['offer'], request['request'])
-    staged = staging_dir(tmp_path) / 'demo.txt'
-    staged.write_text('payload')
-    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
-                          direction='receive', status='complete', paths=[str(staged)]))
-    QTest.qWait(250)
-    app.processEvents()
-    assert calls == ['paste']
-    assert not staged.exists() and not control.staged
-
-
-def test_activating_window_under_cursor_refreshes_focus_snapshot(hub, tmp_path, monkeypatch):
-    from PySide6.QtTest import QTest
-    control, peer, calls, messages, _, focus, app = hub
-    def activate():
-        focus[0] = 999  # 激活落点窗口后系统焦点必然变化
-        return True
-    monkeypatch.setattr('mouseshare.file_clipboard.activate_window_at_cursor', activate)
-    offer(hub)
-    control.action('paste')
-    request = next(m for m in messages if m['type'] == 'file_request')
-    control.claim(peer.peer_id, request['offer'], request['request'])
-    staged = staging_dir(tmp_path) / 'demo.txt'
-    staged.write_text('payload')
-    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
-                          direction='receive', status='complete', paths=[str(staged)]))
-    QTest.qWait(140)
-    app.processEvents()
-    assert calls == ['paste'], '焦点快照必须跟随落点窗口刷新，否则粘贴会被 unchanged() 拦掉'

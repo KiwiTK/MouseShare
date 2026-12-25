@@ -13,13 +13,9 @@ from .clipboard import wayland_session
 from .config import data_dir
 from .engine import peer_id, supports
 from .i18n import exception_text, tr
-from .paste_target import activate_window_at_cursor
 
-# 按需粘贴的文件先落在隐藏中转目录，粘贴后立即清理，避免污染可见接收目录，
-# 也避免下一次粘贴因同名文件残留被自动加上（1）。
-STAGING_TTL = 20.0
-# 注入系统粘贴键后给资源管理器留出的读取窗口，随后强制清空中转目录。
-PASTE_CLEANUP_MS = 2500
+# 按需粘贴的文件先落在隐藏中转目录，粘贴后延时清理，避免污染可见接收目录。
+STAGING_TTL = 300.0
 
 
 def staging_dir(base=None):
@@ -121,6 +117,8 @@ class FileClipboard(QObject):
             self.offers[key] = dict(id=message['offer'], names=message['names'], stamp=time.monotonic(),
                                     eligible=True, sequence=self.sync.sequence(), session=session)
             self.sync.status(tr('{p0} 已复制 {p1} 项；在目标窗口按共享粘贴键', p0=session.peer_name, p1=message['count']))
+            if self.window.settings.get('file_clipboard_prefetch', False):
+                self.action('prefetch')
         elif kind == 'file_request':
             current = self.local
             if (not self.allowed() or not current or current['id'] != message['offer']
@@ -177,7 +175,7 @@ class FileClipboard(QObject):
             return
         offer = self.choose_offer()
         if not offer:
-            if destination is not None:
+            if destination is not None or action == 'prefetch':
                 self.sync.status(tr('请先在另一台电脑复制文件'))
                 return
             # Preserve native text/file paste when no remote file offer exists.
@@ -193,14 +191,14 @@ class FileClipboard(QObject):
                 return
             self.pending[token] = dict(self.snapshot(), peer=peer_id(offer['session']), offer=offer['id'],
                                        claimed=False, deadline=time.monotonic()+1800,
-                                       destination=str(destination) if destination else '')
+                                       destination=str(destination) if destination else '', prefetch=action == 'prefetch')
         if not self.send(offer['session'], dict(type='file_request', offer=offer['id'], request=token)):
             with self.lock:
                 self.pending.pop(token, None)
             self.sync.status(tr('目标电脑已断开，请重新连接'))
         else:
-            self.sync.status(tr('正在接收文件副本…') if destination
-                             else tr('正在取回文件；保持目标窗口即可自动粘贴'))
+            self.sync.status(tr('正在取回文件；保持目标窗口即可自动粘贴') if not destination and action != 'prefetch'
+                             else tr('正在接收文件副本…'))
 
     def claim(self, peer, offer, request):
         # Called by a data-channel worker; no GUI or native clipboard API here.
@@ -210,12 +208,10 @@ class FileClipboard(QObject):
                     or pending['claimed'] or pending['deadline'] < time.monotonic()):
                 return False
             pending['claimed'] = True
-            if pending.get('destination'):
-                return dict(destination=pending['destination'], max_bytes=100*1024**3)
-            # 每次粘贴都从干净的中转目录开始：上一次没粘贴成功留下的同名
-            # 文件会让接收端把新文件改名成 xxx（1）。清理在 worker 线程里
-            # 只做磁盘操作，不触碰 GUI 剪贴板。
-            self._reset_staging()
+            if pending.get('destination') or pending.get('prefetch'):
+                return dict(destination=pending.get('destination', ''),
+                            max_bytes=64*1024**2 if pending.get('prefetch') else 100*1024**3)
+            # 普通按需粘贴：落到隐藏中转目录，粘贴后延时清理，不污染可见接收目录。
             return dict(destination=str(staging_dir(self.window.settings.directory)), max_bytes=100*1024**3)
 
     def transfer(self, event):
@@ -237,20 +233,21 @@ class FileClipboard(QObject):
         if pending.get('destination'):
             self.sync.status(tr('文件已接收到所选文件夹'))
             return
-        # 落地在隐藏中转目录，无论能否自动粘贴都登记清理。
-        self._stage_paths(event['paths'])
-        def cleanup():
-            self._cleanup_staged(force=True, ignore_clipboard=True)
-            self._staged_sequence = None
-        if not self.unchanged(pending):
-            self.sync.status(tr('文件已接收；窗口或操作已变化，可在目标窗口手动粘贴'))
-            QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)
+        if pending.get('prefetch'):
+            current = self.offers.get(pending['peer'], {})
+            if (self.allowed() and self.window.settings.get('file_clipboard_prefetch', False)
+                    and current.get('id') == pending['offer'] and pending['sequence'] == self.sync.sequence()
+                    and self.window.network.peer_session(pending['peer']) is current.get('session')):
+                self.sync.copy_files(event['paths'])
+                self.sync.status(tr('文件已就绪，可使用系统右键「粘贴」或 Ctrl+V／⌘V'))
+            else:
+                self.sync.status(tr('文件已接收；窗口或操作已变化，可在传输记录中点「复制文件」再粘贴'))
             return
-        # 系统粘贴键只会送到前台窗口。指针由另一台电脑驱动时，前台窗口
-        # 常常不是鼠标落点的那个窗口，先把落点窗口激活，粘贴才会按预期
-        # 落进对应的资源管理器／应用；激活本身会改变焦点令牌，需同步快照。
-        if activate_window_at_cursor():
-            pending['focus'] = self.backend.focus_token()
+        # 落地在隐藏中转目录，无论能否自动粘贴都登记延时清理。
+        self._stage_paths(event['paths'])
+        if not self.unchanged(pending):
+            self.sync.status(tr('文件已接收；窗口或操作已变化，可在传输记录中点「复制文件」再粘贴'))
+            return
         self.sync.copy_files(event['paths'])
         self._staged_sequence = self.sync.sequence()
         pending['sequence'] = self.sync.sequence()
@@ -261,11 +258,6 @@ class FileClipboard(QObject):
             else:
                 self.sync.status(tr('文件已复制到剪贴板，可在目标窗口手动粘贴'))
         QTimer.singleShot(100, paste)
-        QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)
-
-    def _reset_staging(self):
-        self._staged_sequence = None
-        self._cleanup_staged(force=True, ignore_clipboard=True)
 
     def _staging_root(self):
         return staging_dir(self.window.settings.directory).resolve()
