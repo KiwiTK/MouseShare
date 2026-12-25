@@ -34,7 +34,6 @@ class Settings:
             "side": "right", "sensitivity": 1.0,
             "allow_locked": False,
             "reclaim_on_input": True, "dock_icon": False,
-            "virtual_cursor": True,
             "peers": {}, "startup": False,
         }
         if self.path.exists():
