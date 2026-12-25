@@ -254,3 +254,61 @@ def test_clipboard_change_cleans_staged_files_on_tick(hub, tmp_path):
     control.tick()
     assert not staged.exists()
     assert not control.staged
+
+
+def test_second_paste_never_keeps_stale_files_that_force_numbered_names(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr('mouseshare.file_clipboard.activate_window_at_cursor', lambda: False)
+    control, peer, calls, messages, *_ = hub
+    offer(hub)
+    control.action('paste')
+    request = next(m for m in messages if m['type'] == 'file_request')
+    control.claim(peer.peer_id, request['offer'], request['request'])
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('first attempt that never pasted')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(staged)]))
+    assert staged.exists()
+    control.action('paste')  # 用户再按一次 Ctrl+V
+    second = next(m for m in reversed(messages) if m['type'] == 'file_request')
+    control.claim(peer.peer_id, second['offer'], second['request'])
+    assert not staged.exists(), '旧中转文件必须清掉，否则接收端会改名成 demo（1）'
+    assert not control.staged
+
+
+def test_paste_cleans_staging_shortly_after_injection(hub, tmp_path, monkeypatch):
+    from PySide6.QtTest import QTest
+    monkeypatch.setattr('mouseshare.file_clipboard.activate_window_at_cursor', lambda: False)
+    monkeypatch.setattr('mouseshare.file_clipboard.PASTE_CLEANUP_MS', 20)
+    control, peer, calls, messages, _, _, app = hub
+    offer(hub)
+    control.action('paste')
+    request = next(m for m in messages if m['type'] == 'file_request')
+    control.claim(peer.peer_id, request['offer'], request['request'])
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('payload')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(staged)]))
+    QTest.qWait(250)
+    app.processEvents()
+    assert calls == ['paste']
+    assert not staged.exists() and not control.staged
+
+
+def test_activating_window_under_cursor_refreshes_focus_snapshot(hub, tmp_path, monkeypatch):
+    from PySide6.QtTest import QTest
+    control, peer, calls, messages, _, focus, app = hub
+    def activate():
+        focus[0] = 999  # 激活落点窗口后系统焦点必然变化
+        return True
+    monkeypatch.setattr('mouseshare.file_clipboard.activate_window_at_cursor', activate)
+    offer(hub)
+    control.action('paste')
+    request = next(m for m in messages if m['type'] == 'file_request')
+    control.claim(peer.peer_id, request['offer'], request['request'])
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('payload')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(staged)]))
+    QTest.qWait(140)
+    app.processEvents()
+    assert calls == ['paste'], '焦点快照必须跟随落点窗口刷新，否则粘贴会被 unchanged() 拦掉'

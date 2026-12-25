@@ -102,8 +102,7 @@ def valid_input(message):
                 and isinstance(names, list) and 1 <= len(names) <= 12
                 and all(isinstance(n, str) and 1 <= len(n) <= 255 and not any(ord(c)<32 for c in n) for n in names))
     if kind == 'audio_role':
-        return (message.get('role') in {'off', 'input', 'output', 'local'} and token('target', 64)
-                and ('enabled' not in message or type(message.get('enabled')) is bool))
+        return message.get('role') in {'off', 'input', 'output', 'local'} and token('target', 64)
     if kind == "move":
         return number(message.get("dx"), -8192, 8192) and number(message.get("dy"), -8192, 8192)
     if kind == "key":

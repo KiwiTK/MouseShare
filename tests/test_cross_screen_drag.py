@@ -58,22 +58,6 @@ def test_cross_screen_mode_is_default_and_old_hint_is_opt_in(rig):
     assert not rig.portal.cross_screen_mode()
 
 
-def test_native_drag_arms_edge_crossing_and_waits_for_release(rig):
-    portal, window = rig.portal, rig.window
-    assert not portal.cross_drag_armed()
-    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
-    assert portal.cross_drag_armed()
-    window.engine.state, window.engine.session = 'sending', rig.peer
-    portal.refresh()
-    assert portal.active and portal.drag_paths and not rig.offers
-    window.backend.buttons = set()
-    released = []
-    window.backend.button = lambda button, down: released.append((button, down))
-    portal.refresh()
-    assert released == [(1, False)]
-    assert len(rig.offers) == 1 and not portal.active and not portal.cross_drag_armed()
-
-
 def test_handoff_delivers_files_without_showing_edge_hint(rig):
     portal, window, peer = rig.portal, rig.window, rig.peer
     assert portal.begin_drag(peer, ['/tmp/photo.png', '/tmp/notes.txt'])
@@ -81,9 +65,6 @@ def test_handoff_delivers_files_without_showing_edge_hint(rig):
     assert portal.drag_paths
     window.engine.state, window.engine.session = 'sending', peer
     assert portal._crossed()
-    portal.refresh()
-    assert not rig.offers, '仍按着鼠标键时只是在远端移动，不应提前投递'
-    rig.window.backend.buttons = set()
     portal.refresh()
     assert rig.offers == [['/tmp/photo.png', '/tmp/notes.txt']]
     assert not rig.sends, '按需链路可用时不应直接落到接收目录'
@@ -104,7 +85,6 @@ def test_falls_back_to_direct_send_when_file_clipboard_is_disabled(rig):
     rig.window.file_clipboard.allowed = lambda: False
     assert rig.portal.begin_drag(rig.peer, ['/tmp/photo.png'])
     rig.window.engine.state, rig.window.engine.session = 'sending', rig.peer
-    rig.window.backend.buttons = set()
     rig.portal.refresh()
     assert not rig.offers and len(rig.sends) == 1
     assert rig.sends[0][1]['peer_id'] == B

@@ -1,11 +1,14 @@
 """Shared artwork for the app, tray and packaged platform icons.
 
-The colour app/Dock icon and the Windows/Linux tray icon are drawn as vectors
-below. The macOS menu-bar icon is different: it is the user's own KIWI design,
+The colour app/Dock/installer icon is the finished design in
+assets/app-icon.png (one 1024 px master, smoothly downscaled for every size);
+the vector drawing below remains a fallback for installations without the
+asset. The macOS menu-bar icon is different: it is the user's own KIWI design,
 baked as one inline single-colour alpha mask per tray size (see
 _kiwi_tray_art.py) because a status item needs a template image, not the logo.
 """
 import math
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
@@ -90,9 +93,20 @@ def _jump_trail(start, end, lift):
     return trail
 
 
+APP_ICON_FILE = Path(__file__).with_name('assets') / 'app-icon.png'
+
+
 def icon_image(size=256, template=False):
     if template:
         return _template_image(size)
+    # The shipped app/Dock/installer artwork is the finished design in
+    # assets/app-icon.png; every size is a smooth downscale of that master.
+    # The vector fallback below only covers installations without the asset.
+    master = QImage(str(APP_ICON_FILE)) if APP_ICON_FILE.is_file() else QImage()
+    if not master.isNull():
+        return master.scaled(size, size, Qt.AspectRatioMode.IgnoreAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation).convertToFormat(
+                                 QImage.Format.Format_ARGB32_Premultiplied)
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     p = QPainter(image)

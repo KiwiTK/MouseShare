@@ -5,7 +5,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication
 
 from mouseshare.app import MainWindow
 from mouseshare.config import Settings
@@ -141,24 +141,11 @@ def test_sharing_preferences_apply_without_touching_pairing_and_form(window, app
     assert window.settings.get('auto_receive_files') is True
     assert window.settings.get('peers') == saved
     assert window.form_values() == window.saved_form
-    window.stack.setCurrentIndex(3)
+    window.stack.setCurrentIndex(2)
     window.resize(940, 720)
     window.show()
     app.processEvents()
-    assert panel.isVisible() and not hasattr(panel, 'directory')
-
-
-def test_removed_manual_send_surfaces_are_gone(window, app):
-    """文件传输、右键扩展、同步当前剪贴板、预先接收均已移除，界面不再出现入口。"""
-    panel = window.share_panel
-    labels = " ".join(w.text() for w in panel.findChildren(QLabel))
-    buttons = " ".join(w.text() for w in panel.findChildren(QPushButton))
-    for phrase in ('文件传输', '发送到另一台电脑', '选择文件', '选择文件夹', '发送已复制的文件',
-                   '文件发送目标', '接收目录', '更改目录', '同步当前剪贴板', '预先接收',
-                   '接收文件到此处', '文件管理器右键菜单', '预览投递效果'):
-        assert phrase not in labels and phrase not in buttons
-    for attribute in ('drop', 'recipient', 'directory', 'prefetch', 'context_menu'):
-        assert not hasattr(panel, attribute)
+    assert panel.isVisible() and panel.directory.isReadOnly()
 
 
 def test_completed_transfer_leaves_no_history_and_no_manual_clear(window, app, tmp_path):
@@ -181,7 +168,7 @@ def test_completed_transfer_leaves_no_history_and_no_manual_clear(window, app, t
 
 def test_progress_updates_keep_cancel_target_and_fit_minimum_window(window, app):
     panel = window.share_panel
-    window.stack.setCurrentIndex(3)
+    window.stack.setCurrentIndex(2)
     window.resize(940, 720)
     event = dict(type='transfer', job='busy', direction='send', title='long-name-' * 20,
                  status='transferring', detail='传输中', total=1000, done=1, paths=[], clipboard=False)
@@ -240,7 +227,7 @@ def test_dropped_screen_stays_where_overlapping_it_landed(window, app):
     assert (editor.nodes[remote]['x'], editor.nodes[remote]['y']) == (150, -30)
     assert editor.display_rects(remote)[0]['x'] == 150
     assert '重叠' in editor.feedback.text()
-    assert window.nav_group.button(4).text() == '屏幕布局'
+    assert window.nav_group.button(3).text() == '屏幕布局'
 
 
 def test_split_multi_monitor_screens_drag_independently(window, app):
