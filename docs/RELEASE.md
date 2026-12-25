@@ -1,3 +1,16 @@
+MouseShare v0.8.38 · 界面重做：顶部选项卡与紧凑布局 / UI overhaul: top tabs and compact layout
+
+- 导航改为顶部四个选项卡（设备连接 / 共享设置 / 剪贴板 / 屏幕布局），取消左侧 128px 侧边栏；窗口从 760×600 收到 600×500，深青绿扁平配色、去掉渐变与营销文案。
+- 全面收紧间距与控件：卡片内边距、圆角、按钮/输入框内边距、开关尺寸与字号统一下调；去掉每页重复的标题行；版本号、微信号、系统权限收进顶部栏右侧两行小字。
+- 表单改为「控件在前、说明在后」：共享设置去掉 QFormLayout 左列标签，改紧凑行 + 双列开关网格；输入框/下拉/数字框限宽，不再拉出长条空白。
+- 屏幕布局页：画布内的屏幕矩形缩到 3/4 居中（外侧画布框尺寸不变），底部按钮改自然宽度、＋/－ 缩小；「精确位置与显示大小」改两列两排（选择设备 | 显示高度、横向位置 | 纵向位置），输入控件砍到约 1/4 宽。
+- 剪贴板页：两张卡片的开关统一双列排布，过长文案压缩、细节移进 tooltip（信息不丢）。
+- 仅改动 4 个 UI 文件（app.py / ui.py / share_ui.py / layout_ui.py），导航索引契约与全部信号保持不变；全量 401 passed / 30 skipped。
+
+**English** — Reworked the interface: navigation is now four top tabs (Devices / Sharing / Clipboard / Screen layout) with the 128px sidebar removed, and the window shrank from 760×600 to 600×500. Flat deep-teal palette, no gradients or marketing copy, tighter spacing and smaller controls throughout. Forms put controls before descriptions, switches sit in two-column grids, and inputs are width-limited. The layout canvas draws its screen blocks at 3/4 scale with the numeric form in a two-column, two-row grid. Clipboard options are also two-column. Only four UI files changed; navigation indices and all signals are unchanged.
+
+---
+
 MouseShare v0.8.37 · 纯手动更新 / manual-only update
 
 - 托盘新增「检查更新…」：只在主动点击时请求 GitHub Releases，程序启动、定时器、后台都不检查，也没有任何弹窗、气泡或红点提示。
