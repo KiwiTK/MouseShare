@@ -1,14 +1,5 @@
-"""Shared artwork for the app, tray and packaged platform icons.
-
-The colour app/Dock/taskbar/tray/installer icon is the finished design in
-assets/app-icon.png (one 1024 px master, smoothly downscaled for every size);
-the vector drawing below remains a fallback for installations without the
-asset. Both Windows and macOS must bundle that PNG (smoke-tested). The macOS menu-bar icon is different: it is the user's own KIWI design,
-baked as one inline single-colour alpha mask per tray size (see
-_kiwi_tray_art.py) because a status item needs a template image, not the logo.
-"""
+"""Shared vector artwork for the app, tray and packaged platform icons."""
 import math
-from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
@@ -24,19 +15,23 @@ from PySide6.QtGui import (
     QTransform,
 )
 
-from . import _kiwi_tray_art
-
 INK = "#14262b"
 ACCENT = "#0e9384"
 
 # Classic pointer silhouette, tip at the origin, about 18 × 28 units.
 ARROW = [(0, 24), (6.2, 18.3), (10.6, 27.5), (14.4, 25.7), (10, 16.8), (17.6, 16.8)]
 
-# Qt may select the *smallest* pixmap in a QIcon. Offering the 16 px canvas
-# makes the status item pick it and render too small, so macOS templates start
-# at 22 px. Other platforms (colour vector tray icons) keep the full size set.
-# The user ships a finished 16 px render too; it stays inlined for any caller
-# that wants it, but is deliberately not offered by the macOS template icon.
+# macOS renders a QSystemTrayIcon into a fixed ~18 pt status-item slot. The
+# template artwork used to leave an 18% inset (82% of the canvas), copied from
+# WorkBuddy's trayTemplate; neighbouring status icons draw nearly edge-to-edge,
+# so MouseShare looked a whole size smaller. Scale the whole mark about the
+# canvas centre so its ink fills ~95% of the slot. A single-colour mask also
+# benefits from the thicker stroke this produces on both bar tints.
+TRAY_TEMPLATE_SCALE = 1.18
+
+# Qt may select the *smallest* pixmap in a QIcon. Offering a 16 px template let
+# it render the mark at ~12 px. macOS templates start at 22 px instead; other
+# platforms (colour tray icons) keep the original size set untouched.
 TRAY_SIZES = (16, 22, 32, 44, 64)
 MAC_TEMPLATE_TRAY_SIZES = (22, 32, 44, 64)
 
@@ -93,26 +88,24 @@ def _jump_trail(start, end, lift):
     return trail
 
 
-APP_ICON_FILE = Path(__file__).with_name('assets') / 'app-icon.png'
-
-
 def icon_image(size=256, template=False):
-    if template:
-        return _template_image(size)
-    # The shipped app/Dock/installer artwork is the finished design in
-    # assets/app-icon.png; every size is a smooth downscale of that master.
-    # The vector fallback below only covers installations without the asset.
-    master = QImage(str(APP_ICON_FILE)) if APP_ICON_FILE.is_file() else QImage()
-    if not master.isNull():
-        return master.scaled(size, size, Qt.AspectRatioMode.IgnoreAspectRatio,
-                             Qt.TransformationMode.SmoothTransformation).convertToFormat(
-                                 QImage.Format.Format_ARGB32_Premultiplied)
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     p = QPainter(image)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.scale(size / 128, size / 128)
-    _color(p, size)
+    if template:
+        # Enlarge the shared mark about the canvas centre so it fills the
+        # macOS status-item slot like neighbouring icons (see the constants
+        # above). Applied here, not in _template, so the colour artwork in
+        # _color is never touched.
+        k = TRAY_TEMPLATE_SCALE
+        centre = 64.0
+        p.translate(centre * (1 - k), centre * (1 - k))
+        p.scale(k, k)
+        _template(p, size)
+    else:
+        _color(p, size)
     p.end()
     return image
 
@@ -158,32 +151,36 @@ def _color(p, size):
     p.drawPath(cursor)
 
 
-def _template_image(size):
-    """macOS menu-bar template: the user's KIWI design as a soft alpha mask.
+def _template(p, size):
+    # Monochrome menu bar mask: the shared-mark — two diagonally overlapping
+    # screens with the pointer at their junction, one input feeding both. Same
+    # geometry as the 44 px logo. The caller (icon_image) applies
+    # TRAY_TEMPLATE_SCALE so the artwork fills ~95% of the slot; earlier builds
+    # left an 18% inset and looked a size smaller than neighbouring icons. The
+    # second screen is a stroked ring over a cleared interior: as a template
+    # mask it stays readable on both bar tints.
+    black = QColor("#000000")
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(black)
+    p.drawRoundedRect(QRectF(16, 16, 60, 60), 19.5, 19.5)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+    p.drawRoundedRect(QRectF(52, 52, 60, 60), 19.5, 19.5)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(_pen(black, 9))
+    p.drawRoundedRect(QRectF(52, 52, 60, 60), 19.5, 19.5)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(black)
+    mark = QPainterPath(QPointF(63.4, 60.4))
+    mark.lineTo(63.4, 92.9)
+    mark.lineTo(74.2, 85.9)
+    mark.lineTo(80.4, 103.8)
+    mark.lineTo(88.9, 100.3)
+    mark.lineTo(82.8, 83.6)
+    mark.lineTo(100.5, 82.1)
+    mark.closeSubpath()
+    p.drawPath(mark)
 
-    The user drew one finished, LANCZOS-rendered PNG per tray size, each with
-    deliberately widened letter gaps and clean anti-aliased edges. For those
-    exact sizes we return the artwork VERBATIM - no rescale, no alpha
-    hardening - so what the status bar shows is precisely what was designed.
-    Pure black + soft alpha is exactly a macOS template image: the system tints
-    it from alpha alone, and the soft edges are the anti-aliasing, not noise.
-
-    For any other size (offscreen previews, tests) we smooth-scale the 512 px
-    master as a fallback, keeping the soft alpha. All of it is inlined in
-    _kiwi_tray_art.py, so the app bundle / installer / Linux package behave
-    identically with no runtime file lookup.
-    """
-    finished = _kiwi_tray_art.size_png(size)
-    if finished is not None:
-        image = QImage()
-        image.loadFromData(finished, "PNG")
-        return image.convertToFormat(QImage.Format.Format_ARGB32)
-    master = QImage()
-    master.loadFromData(_kiwi_tray_art.master_png(), "PNG")
-    return master.convertToFormat(QImage.Format.Format_ARGB32).scaled(
-        size, size, Qt.AspectRatioMode.KeepAspectRatio,
-        Qt.TransformationMode.SmoothTransformation,
-    )
 
 
 def app_icon():
@@ -196,7 +193,7 @@ def app_icon():
 def tray_icon(template=False):
     icon = QIcon()
     # macOS template icons must not offer a 16 px canvas, or Qt picks it and
-    # the mark renders too small. Colour tray icons on other platforms keep
+    # the mark renders ~12 px tall. Colour tray icons on other platforms keep
     # the full original size set.
     sizes = MAC_TEMPLATE_TRAY_SIZES if template else TRAY_SIZES
     for size in sizes:
