@@ -8,7 +8,7 @@ import socket
 import sys
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
@@ -22,12 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from .audio import AudioShare
-from .audio_ui import AudioPanel
 from .branding import app_icon, line_icon, tray_icon
 from .clipboard import ClipboardSync
 from .config import Settings
-from .cross_drop import CrossScreenDrop
 from .drop_overlay import EdgePortal
 from .engine import Engine
 from .file_clipboard import FileClipboard
@@ -38,6 +35,7 @@ from .i18n_widgets import (
     QComboBox,
     QDialog,
     QDoubleSpinBox,
+    QFormLayout,
     QFrame,
     QLabel,
     QLineEdit,
@@ -49,13 +47,13 @@ from .i18n_widgets import (
 from .input import create_backend
 from .instance import START_TIMEOUT, PROBE_TIMEOUT, claim, discard, forward, lock_file, owner, release
 from .layout_ui import LayoutEditor
-from .manual_update import UpdateController, is_newer, reveal
 from .network import Discovery, Network
 from .permissions import PermissionGuide
 from .security import Identity
 from .share_ui import SharePanel
 from .sharing import SharingService
 from .ui import (
+    ACCENT,
     INK_2,
     WARN_INK,
     PeerCard,
@@ -63,9 +61,7 @@ from .ui import (
     StatusBadge,
     apply_theme,
     card,
-    field_row,
     keycaps,
-    option_grid,
     text_label,
 )
 
@@ -113,7 +109,6 @@ class Bridge(QObject):
     error = Signal(object)
     sharing = Signal(object)
     auxiliary = Signal(object)
-    update = Signal(object, object)
 
 
 
@@ -132,10 +127,6 @@ class MainWindow(QMainWindow):
         self.engine = Engine(settings, self.bridge.status.emit, local_id=identity.id,
                              auxiliary=self.bridge.auxiliary.emit)
         self.bridge.auxiliary.connect(self.engine_event)
-        self.bridge.update.connect(self.update_event)
-        self.updates = []
-        self.update_action = None
-        self.update_controller = UpdateController(lambda phase, data: self.bridge.update.emit(phase, data))
         self.backend = create_backend(self.engine.enqueue)
         self.engine.backend = self.backend
         self.network = Network(identity, settings, self.bridge.pair.emit,
@@ -146,11 +137,10 @@ class MainWindow(QMainWindow):
         self.discovery = Discovery(identity, settings, self.bridge.peer.emit, self.bridge.error.emit)
         self.sharing = SharingService(self.network, settings, self.sharing_allowed, self.bridge.sharing.emit)
         self.bridge.sharing.connect(self.sharing_event)
-        self.audio_share = AudioShare(self)
         self.setWindowTitle(f"MouseShare · {__version__}")
         self.setWindowIcon(app_icon())
-        self.resize(680, 520)
-        self.setMinimumSize(660, 430)
+        self.resize(880, 700)
+        self.setMinimumSize(780, 620)
         self.build_ui()
         self.bind_settings_feedback()
         self.build_tray()
@@ -158,8 +148,6 @@ class MainWindow(QMainWindow):
             self.sharing, settings, self.share_panel.status.setText, self)
         self.file_clipboard = None if demo else FileClipboard(self)
         self.edge_portal = EdgePortal(self)
-        self.engine.cross_drag = self.edge_portal.cross_drag_armed
-        self.cross_drop = None if demo else CrossScreenDrop(self)
         self.refresh_layout_devices()
         self.linux_session = None
         if sys.platform.startswith('linux') and not demo:
@@ -168,7 +156,6 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_peers)
         self.timer.timeout.connect(self.save_diagnostics)
-        self.timer.timeout.connect(self.audio_share.tick)
         self.timer.start(2000)
         if not demo:
             self.backend.start()
@@ -185,71 +172,69 @@ class MainWindow(QMainWindow):
     def build_ui(self):
         shell = QWidget()
         shell.setObjectName("shell")
-        outer = QVBoxLayout(shell)
+        outer = QHBoxLayout(shell)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self.setCentralWidget(shell)
-        tabbar = QFrame()
-        tabbar.setObjectName("tabbar")
-        self.tabbar = tabbar
-        bar = QHBoxLayout(tabbar)
-        bar.setContentsMargins(10, 4, 10, 4)
-        bar.setSpacing(2)
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(188)
+        rail = QVBoxLayout(sidebar)
+        rail.setContentsMargins(12, 20, 12, 14)
+        rail.setSpacing(4)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(6, 0, 0, 0)
         logo = QLabel()
-        logo.setPixmap(app_icon().pixmap(18, 18))
-        bar.addWidget(logo)
-        bar.addWidget(text_label("MouseShare", "brand"))
-        bar.addSpacing(12)
+        logo.setPixmap(app_icon().pixmap(36, 36))
+        brand.addWidget(logo)
+        brand.addWidget(text_label("MouseShare", "brand"), 1)
+        brand.setSpacing(6)
+        rail.addLayout(brand)
+        rail.addSpacing(18)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.stack = QStackedWidget()
         self.stack.setObjectName("pages")
-        for index, label in enumerate([tr('设备连接'), tr('共享键鼠'), tr('共享音频'),
-                                       tr('剪贴板'), tr('屏幕布局')]):
+        for index, (label, icon) in enumerate([(tr('设备连接'), "devices"), (tr('共享设置'), "settings"),
+                                                (tr('文件与剪贴板'), "devices"), (tr('屏幕布局'), "devices")]):
             button = QPushButton(label)
-            button.setObjectName("tab")
+            button.setObjectName("nav")
+            button.setIcon(line_icon(icon, INK_2, checked=ACCENT))
+            button.setIconSize(QSize(19, 19))
             button.setCheckable(True)
             button.clicked.connect(lambda checked=False, i=index: self.stack.setCurrentIndex(i))
             self.nav_group.addButton(button, index)
-            bar.addWidget(button)
-        bar.addStretch(1)
+            rail.addWidget(button)
+        self.nav_group.button(0).setChecked(True)
+        rail.addStretch()
         self.permission_button = QPushButton(tr('系统权限'))
         self.permission_button.setObjectName("quiet")
-        self.permission_button.setIcon(line_icon("shield", INK_2, 15))
+        self.permission_button.setIcon(line_icon("shield", INK_2, 17))
         self.permission_button.clicked.connect(self.check_permissions)
-        bar.addWidget(self.permission_button)
-        meta = QVBoxLayout()
-        meta.setContentsMargins(6, 0, 0, 0)
-        meta.setSpacing(0)
-        meta.addWidget(text_label(f"v{__version__}", "eyebrow"))
-        meta.addWidget(text_label(tr('微信 kiwi37'), "eyebrow"))
-        bar.addLayout(meta)
-        self.nav_group.button(0).setChecked(True)
-        outer.addWidget(tabbar)
+        rail.addWidget(self.permission_button)
+        rail.addSpacing(14)
+        footer = QVBoxLayout()
+        footer.setContentsMargins(6, 0, 0, 0)
+        footer.setSpacing(4)
+        footer.addWidget(text_label(f"VERSION {__version__}", "eyebrow"))
+        footer.addWidget(text_label(tr('让桌面上的电脑连在一起。'), "hint", True))
+        footer.addWidget(text_label(tr('有 bug 请联系微信：kiwi37'), "hint", True))
+        rail.addLayout(footer)
+        outer.addWidget(sidebar)
         outer.addWidget(self.stack, 1)
         self.build_home()
         self.build_settings()
-        layout, _ = self.make_page(tr('共享音频'), '')
-        self.audio_panel = AudioPanel(self)
-        layout.addWidget(self.audio_panel)
-        layout.addStretch()
-        layout, _ = self.make_page(tr('剪贴板'), '')
+        layout, _ = self.make_page(tr('文件与剪贴板'), tr('复制、拖放，把内容送到另一台电脑。'))
         self.share_panel = SharePanel(self)
         layout.addWidget(self.share_panel)
         layout.addStretch()
-        layout, _ = self.make_page(tr('屏幕布局'), '')
+        layout, _ = self.make_page(tr('屏幕布局'), tr('拖动屏幕，排列你的整张桌面。最多连接 8 台电脑。'))
         self.layout_editor = LayoutEditor(self.settings, self.identity.id,
                                           lambda value: self.engine.command("layout", layout=value),
                                           self.backend.apply_arrangement)
         layout.addWidget(self.layout_editor)
         layout.addStretch()
         self.stack.currentChanged.connect(lambda i: self.nav_group.button(i).setChecked(True))
-        # Never squeeze the tabs, brand or permission button: grow the window
-        # to whatever the top bar needs (and keep it that wide on resize).
-        required = max(660, self.tabbar.minimumSizeHint().width())
-        self.setMinimumWidth(required)
-        if self.width() < required:
-            self.resize(required, self.height())
 
     def engine_event(self, event):
         if self.closed:
@@ -258,9 +243,6 @@ class MainWindow(QMainWindow):
             self.layout_editor.applied(event['layout'])
         if getattr(self, 'file_clipboard', None):
             self.file_clipboard.handle_event(event)
-        if getattr(self, 'cross_drop', None):
-            self.cross_drop.handle_event(event)
-        self.audio_share.handle_event(event)
         if event['type'] == 'peer_connected':
             self.refresh_peers()
         elif event['type'] == 'screens_changed':
@@ -276,20 +258,13 @@ class MainWindow(QMainWindow):
             metadata[key] = dict(name=peer.get('name', key[:8]), connected=bool(session),
                                  screen=getattr(session, 'peer_screen', {}))
         self.layout_editor.update_devices(metadata)
-        if hasattr(self, 'audio_panel'):
-            self.audio_panel.refresh()
+        if hasattr(self, 'share_panel'):
+            self.share_panel.update_recipients()
 
     def sharing_allowed(self, kind):
-        if self.engine.paused or self.engine.system_blocked:
-            return False
-        if kind == 'files':
-            # Dropping onto the edge still targets the peer under the cursor.
-            session = self.network.session
-            return bool(session and session.connected
-                        and "sharing-v1" in getattr(session, "peer_features", []))
-        # Clipboard is fanned out to every peer, so one disconnected/legacy
-        # session must not disable sharing with the others.
-        return bool(self.sharing.clipboard_peers())
+        session = self.network.session
+        return bool(session and session.connected and "sharing-v1" in getattr(session, "peer_features", [])
+                    and not self.engine.paused and not self.engine.system_blocked)
 
     def sharing_event(self, event):
         if self.closed:
@@ -299,18 +274,16 @@ class MainWindow(QMainWindow):
             if getattr(self, 'file_clipboard', None):
                 self.file_clipboard.transfer(event)
         elif event['type'] == 'clipboard' and self.clipboard_sync:
-            # Relay duplicates are already filtered by the sharing service, so any
-            # connected peer's copy applies regardless of which one is under the cursor.
-            self.clipboard_sync.apply(event['payload'])
+            if event.get('control') is self.network.session:
+                self.clipboard_sync.apply(event['payload'])
         elif event['type'] == 'clipboard_status':
             self.share_panel.status.setText(event['text'])
 
     def show_sharing(self):
-        self.stack.setCurrentIndex(3)
+        self.stack.setCurrentIndex(2)
         self.show_normal()
 
-    def make_page(self, title, subtitle=None):
-        # The top tab bar already names the page; repeating a heading only adds dead space.
+    def make_page(self, title, subtitle):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -318,11 +291,18 @@ class MainWindow(QMainWindow):
         root.setObjectName("page")
         scroll.setWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(6)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+        heading = QHBoxLayout()
+        heading.setContentsMargins(0, 0, 0, 4)
+        labels = QVBoxLayout()
+        labels.setSpacing(4)
+        labels.addWidget(text_label(title, "title"))
+        labels.addWidget(text_label(subtitle, "subtitle", True))
+        heading.addLayout(labels, 1)
+        layout.addLayout(heading)
         wrapper = QWidget()
         wrapper.setObjectName("page")
-        wrapper.setAccessibleName(title)
         page_layout = QVBoxLayout(wrapper)
         page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.setSpacing(0)
@@ -330,27 +310,20 @@ class MainWindow(QMainWindow):
         self.page_layouts = getattr(self, "page_layouts", {})
         self.page_layouts[layout] = page_layout
         self.stack.addWidget(wrapper)
-        return layout, None
+        return layout, heading
 
     def build_home(self):
-        layout, _ = self.make_page(tr('设备连接'), '')
+        layout, heading = self.make_page(tr('设备连接'), tr('一套键鼠，在多台电脑间自由切换。'))
         self.status_badge = StatusBadge(tr('正在启动'))
+        heading.addWidget(self.status_badge, 0, Qt.AlignmentFlag.AlignTop)
         box, body = card()
         box.setObjectName("canvas")
-        body.setContentsMargins(10, 8, 10, 8)
-        body.setSpacing(3)
+        body.setContentsMargins(20, 18, 20, 14)
+        body.setSpacing(4)
         self.state_label = text_label(tr('正在启动…'), "state")
         self.detail = text_label(tr('准备连接你的另一台电脑。'), "hint", True)
-        state_row = QHBoxLayout()
-        state_row.setContentsMargins(0, 0, 0, 0)
-        state_row.setSpacing(8)
-        states = QVBoxLayout()
-        states.setSpacing(1)
-        states.addWidget(self.state_label)
-        states.addWidget(self.detail)
-        state_row.addLayout(states, 1)
-        state_row.addWidget(self.status_badge, 0, Qt.AlignmentFlag.AlignTop)
-        body.addLayout(state_row)
+        body.addWidget(self.state_label)
+        body.addWidget(self.detail)
         self.screen_map = ScreenMap()
         body.addWidget(self.screen_map)
         self.edge_hint = text_label("", "chip")
@@ -365,41 +338,39 @@ class MainWindow(QMainWindow):
         body.addLayout(edge_row)
         layout.addWidget(box)
         row = QHBoxLayout()
-        row.setSpacing(6)
-        row.addStretch(1)
+        row.setSpacing(10)
         self.pause_button = QPushButton(tr('暂停共享'))
         self.pause_button.setIcon(line_icon("pause", INK_2, 16))
         self.pause_button.clicked.connect(lambda: self.engine.command("pause"))
-        row.addWidget(self.pause_button)
+        row.addWidget(self.pause_button, 1)
         take_back = QPushButton(tr('收回控制'))
         take_back.setIcon(line_icon("return", INK_2, 16))
         take_back.setToolTip(tr('立即释放远端按键并恢复本机控制。') + shortcut())
         take_back.clicked.connect(lambda: self.engine.command("panic"))
-        row.addWidget(take_back)
-        row.addStretch(1)
+        row.addWidget(take_back, 1)
         layout.addLayout(row)
         box, body = card()
-        body.setContentsMargins(10, 8, 10, 8)
-        body.setSpacing(5)
+        body.setContentsMargins(20, 18, 20, 16)
+        body.setSpacing(8)
         top = QHBoxLayout()
         top.addWidget(text_label(tr('附近的设备'), "section"))
         top.addStretch()
         self.discovery_label = text_label(tr('自动发现已开启'), "hint")
         top.addWidget(self.discovery_label)
         body.addLayout(top)
-        body.addSpacing(2)
+        body.addSpacing(4)
         self.peer_buttons = {}
         self.peer_group = QButtonGroup(self)
         self.peer_group.setExclusive(True)
         self.peer_group.buttonClicked.connect(self.update_actions)
         self.peer_list = QVBoxLayout()
-        self.peer_list.setSpacing(5)
+        self.peer_list.setSpacing(8)
         body.addLayout(self.peer_list)
         self.empty_label = text_label(tr('在另一台电脑上打开 MouseShare，设备会自动出现在这里。'), "hint", True)
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setContentsMargins(4, 10, 4, 10)
+        self.empty_label.setContentsMargins(4, 22, 4, 22)
         body.addWidget(self.empty_label)
-        body.addSpacing(2)
+        body.addSpacing(4)
         row = QHBoxLayout()
         row.setSpacing(8)
         self.connect_button = QPushButton(tr('配对并连接'))
@@ -440,58 +411,60 @@ class MainWindow(QMainWindow):
         self.update_actions()
 
     def build_settings(self):
-        layout, _ = self.make_page(tr('共享设置'), '')
-        # Control first, explanation right behind it: no label column, no dead space.
-        box, body = card(tr('屏幕位置'))
-        arrange = QPushButton(tr('打开屏幕布局'))
+        layout, _ = self.make_page(tr('共享设置'), tr('让跨屏方式适合你的桌面摆放和使用习惯。'))
+        box, body = card(tr('屏幕位置'), tr('在屏幕布局中拖动电脑，可设置错位、多方向与多台设备。'))
+        arrange = QPushButton(tr('打开可拖动的屏幕布局'))
         arrange.setObjectName("primary")
-        arrange.clicked.connect(lambda: self.stack.setCurrentIndex(4))
-        body.addLayout(field_row(arrange, tr('拖动电脑设置错位、多方向与多台设备')))
+        arrange.clicked.connect(lambda: self.stack.setCurrentIndex(3))
+        body.addWidget(arrange)
+        form = QFormLayout()
+        form.setSpacing(18)
         self.side = QComboBox()
         for label, value in [(tr('右侧 →'), "right"), (tr('左侧 ←'), "left"), (tr('上方 ↑'), "top"), (tr('下方 ↓'), "bottom")]:
             self.side.addItem(label, value)
         self.side.setCurrentIndex(self.side.findData(self.settings.get("side")))
-        self.side.setMaximumWidth(140)
-        body.addLayout(field_row(self.side, tr('简单双机方向（布局关闭时生效）')))
+        form.addRow(tr('简单双机方向（布局关闭时）'), self.side)
+        form.addRow(tr('跨屏方式'), text_label(tr('碰到相接边缘立即切换'), 'hint', True))
+        row = QHBoxLayout()
         self.speed = QDoubleSpinBox()
         self.speed.setRange(0.25, 4)
         self.speed.setSingleStep(0.25)
         self.speed.setSuffix(" ×")
         self.speed.setValue(self.settings.get("sensitivity"))
-        self.speed.setMaximumWidth(88)
-        body.addLayout(field_row(self.speed, tr('调整本机接收的鼠标速度；碰到相接边缘立即切换')))
+        row.addWidget(self.speed)
+        row.addWidget(text_label(tr('调整本机接收的鼠标速度'), "hint"), 1)
+        form.addRow(tr('鼠标速度'), row)
+        body.addLayout(form)
         layout.addWidget(box)
         box, body = card(tr('本机偏好'))
+        form = QFormLayout()
+        form.setSpacing(16)
         self.device_name = QLineEdit(self.settings.get("name"))
         self.device_name.setMaxLength(80)
-        self.device_name.setMaximumWidth(220)
-        body.addLayout(field_row(self.device_name, tr('设备名称')))
+        form.addRow(tr('设备名称'), self.device_name)
         self.swap = QCheckBox(tr('交换 Ctrl 与 ⌘ / Win'))
         self.swap.setChecked(self.settings.get("swap_ctrl_meta", False))
         self.swap.setToolTip(tr('接收远端输入时，沿用另一台电脑的复制粘贴修饰键习惯。'))
+        form.addRow(tr('接收时的修饰键'), self.swap)
         self.startup = QCheckBox(tr('登录后自动启动'))
         self.startup.setChecked(self.settings.get("startup"))
+        form.addRow(tr('开机启动'), self.startup)
         self.allow_locked = QCheckBox(tr('锁屏后仍允许交接'))
         self.allow_locked.setChecked(self.settings.get("allow_locked", False))
         self.allow_locked.setToolTip(tr('本机锁定或停在安全桌面时，仍接受其他电脑的控制。用于在锁屏界面输入密码，最终能否输入取决于系统限制。'))
+        form.addRow(tr('锁屏交接'), self.allow_locked)
         self.dock_icon = QCheckBox(tr('在程序坞显示图标'))
         self.dock_icon.setChecked(self.settings.get('dock_icon', False))
         self.dock_icon.setToolTip(tr('关闭后 MouseShare 只留在菜单栏，不占程序坞，也不会出现在 ⌘Tab 切换里。点菜单栏图标即可打开窗口。'))
         self.dock_icon.toggled.connect(set_dock_icon)
-        self.virtual_cursor = QCheckBox(tr('无物理鼠标时绘制虚拟光标'))
-        self.virtual_cursor.setChecked(self.settings.get("virtual_cursor", True))
-        self.virtual_cursor.setToolTip(tr('Windows 未连接任何物理鼠标时会隐藏指针，导致被控端看不到光标。开启后由 MouseShare 绘制光标；检测到物理鼠标时自动不启用，避免双光标。'))
-        switches = [self.swap, self.startup, self.allow_locked]
         if sys.platform == 'darwin':
-            switches.append(self.dock_icon)
-        if sys.platform == 'win32':
-            switches.append(self.virtual_cursor)
-        body.addLayout(option_grid(switches))
+            form.addRow(tr('程序坞图标'), self.dock_icon)
+        body.addLayout(form)
         self.device_info = text_label(tr('设备指纹  {p0}', p0=self.identity.id[:16]), "hint")
         body.addWidget(self.device_info)
         layout.addWidget(box)
         box, body = card(tr('随时收回控制'))
-        body.setSpacing(5)
+        body.setSpacing(10)
         self.reclaim = QCheckBox(tr('操作本机实体键鼠立即收回'))
         self.reclaim.setChecked(self.settings.get("reclaim_on_input", True))
         self.reclaim.setToolTip(tr('被其他电脑控制时，动一下本机的键鼠就把控制收回来。关闭后只能用下方快捷键或托盘菜单收回；单独按住 Control / Shift 之类的修饰键始终不会收回。'))
@@ -508,10 +481,10 @@ class MainWindow(QMainWindow):
 
     def add_save_row(self, layout):
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(12)
         save = QPushButton(tr('保存设置'))
         save.setObjectName("primary")
-        save.setMinimumWidth(96)
+        save.setMinimumWidth(108)
         save.clicked.connect(self.save_settings)
         self.save_buttons = getattr(self, "save_buttons", [])
         self.save_buttons.append(save)
@@ -522,7 +495,7 @@ class MainWindow(QMainWindow):
         row.addWidget(hint, 1)
         footer = QFrame()
         footer.setObjectName("footer")
-        row.setContentsMargins(12, 4, 12, 5)
+        row.setContentsMargins(24, 10, 24, 12)
         footer.setLayout(row)
         self.page_layouts[layout].addWidget(footer)
 
@@ -531,7 +504,6 @@ class MainWindow(QMainWindow):
                     sensitivity=self.speed.value(),
                     startup=self.startup.isChecked(), swap_ctrl_meta=self.swap.isChecked(),
                     allow_locked=self.allow_locked.isChecked(), dock_icon=self.dock_icon.isChecked(),
-                    virtual_cursor=self.virtual_cursor.isChecked(),
                     reclaim_on_input=self.reclaim.isChecked())
 
     def bind_settings_feedback(self):
@@ -540,7 +512,7 @@ class MainWindow(QMainWindow):
         for signal in (self.device_name.textChanged, self.side.currentIndexChanged,
                        self.speed.valueChanged,
                        self.startup.toggled, self.allow_locked.toggled, self.dock_icon.toggled,
-                       self.virtual_cursor.toggled, self.reclaim.toggled, self.swap.toggled):
+                       self.reclaim.toggled, self.swap.toggled):
             signal.connect(self.settings_changed)
         self.settings_changed()
 
@@ -617,9 +589,6 @@ class MainWindow(QMainWindow):
         share = QAction(tr('文件与剪贴板'), self)
         share.triggered.connect(self.show_sharing)
         menu.addAction(share)
-        self.update_action = QAction(tr('检查更新…'), self)
-        self.update_action.triggered.connect(self.check_updates)
-        menu.addAction(self.update_action)
         self.tray.messageClicked.connect(self.show_sharing)
         menu.addSeparator()
         quit_action = QAction(tr('退出'), self)
@@ -638,52 +607,6 @@ class MainWindow(QMainWindow):
 
     def notice(self, text):
         self.notice_label.setText(text)
-
-    def reset_update_action(self):
-        self.update_action.setText(tr('检查更新…'))
-        self.update_action.triggered.disconnect()
-        self.update_action.triggered.connect(self.check_updates)
-
-    def check_updates(self):
-        """Only called from the tray click. Never from startup or a timer."""
-        if self.update_controller.busy:
-            self.update_controller.cancel()
-            self.reset_update_action()
-            return
-        self.update_action.setText(tr('正在检查更新…'))
-        self.update_controller.check()
-
-    def update_event(self, phase, data):
-        """Reflect progress in menu text only - no dialog, no balloon, no install."""
-        if phase == 'checked':
-            self.updates = [item for item in data if is_newer(item.version)]
-            if not self.updates:
-                self.update_action.setText(tr('已是最新版本'))
-                return
-            latest = self.updates[0]
-            self.update_action.setText(tr('下载新版本 {version}…', version=latest.version))
-            self.update_action.triggered.disconnect()
-            self.update_action.triggered.connect(lambda: self.download_update(latest))
-        elif phase == 'progress':
-            done, total = data
-            percent = int(done * 100 / total) if total else 0
-            self.update_action.setText(tr('下载中 {percent}% · 点击取消', percent=percent))
-        elif phase == 'ready':
-            self.update_action.setText(tr('下载完成 · 点击打开文件夹'))
-            self.update_action.triggered.disconnect()
-            self.update_action.triggered.connect(lambda path=data: reveal(path))
-        elif phase == 'failed':
-            self.update_action.setText(data)
-            self.update_action.triggered.disconnect()
-            self.update_action.triggered.connect(self.check_updates)
-
-    def download_update(self, release):
-        if self.update_controller.busy:
-            self.update_controller.cancel()
-            self.reset_update_action()
-            return
-        self.update_action.setText(tr('准备下载…'))
-        self.update_controller.choose(release)
 
     def show_status(self, state):
         if state.get('active_peer'):
@@ -723,8 +646,8 @@ class MainWindow(QMainWindow):
             if state["paused"] or state.get("system_blocked") else (tr('已连接'), "active")
             if state["connected"] else (tr('等待连接'), "idle"))
         self.status_badge.set_status(*badge)
-        self.permission_button.setText(tr('权限已就绪') if state["ready"] else
-                                       tr('权限待授权') if need_permission else tr('服务待检查'))
+        self.permission_button.setText(tr('系统权限 · 已就绪') if state["ready"] else
+                                       tr('系统权限 · 待授权') if need_permission else tr('输入服务 · 待检查'))
         self.permission_cta.setText(tr('设置键鼠权限') if need_permission else tr('检查输入服务'))
         if self.permission_button.property("tone") != ("" if state["ready"] else "warning"):
             self.permission_button.setProperty("tone", "" if state["ready"] else "warning")
@@ -734,17 +657,19 @@ class MainWindow(QMainWindow):
         self.permission_button.setToolTip(state["error"] or tr('检查辅助功能和输入监控权限'))
         self.update_map()
         self.update_actions()
+        self.share_panel.update_recipients()
         self.tray.setToolTip(tr('MouseShare · {title}', title=title))
         if state.get('paused') or state.get('system_blocked') or not state['connected']:
             self.sharing.pause()
         if hasattr(self, 'share_panel'):
+            self.share_panel.drop.setEnabled(self.sharing_allowed('files') and self.settings.get('file_sharing', True))
             session = self.network.session
             if not state['connected']:
                 self.share_panel.status.setText(tr('连接另一台电脑后即可共享文件与剪贴板'))
             elif session and 'sharing-v1' not in getattr(session, 'peer_features', []):
                 self.share_panel.status.setText(tr('文件与剪贴板需要两端均升级至 v0.3.0 或更新版本'))
             elif state.get('paused') or state.get('system_blocked'):
-                self.share_panel.status.setText(tr('内容共享已暂停；恢复共享后重新复制'))
+                self.share_panel.status.setText(tr('内容共享已暂停；恢复共享后重新复制／发送'))
             elif not previous_state.get('connected'):
                 self.share_panel.status.setText(tr('内容共享已就绪，重新复制要同步的内容'))
                 if getattr(self, 'clipboard_sync', None):
@@ -821,9 +746,7 @@ class MainWindow(QMainWindow):
                   "error": self.backend.error,
                   "captured_moves": getattr(self.backend, "captured_moves", 0),
                   "cursor_shield": bool(getattr(getattr(self.backend, "_cursor_shield", None), "panels", [])),
-                  "cursor_shield_error": getattr(getattr(self.backend, "_cursor_shield", None), "detail", ""),
-                  "virtual_cursor": bool(getattr(self.backend, "virtual_cursor_active", False)),
-                  "virtual_cursor_error": getattr(getattr(self.backend, "_virtual_cursor", None), "detail", "")}
+                  "cursor_shield_error": getattr(getattr(self.backend, "_cursor_shield", None), "detail", "")}
         import time
         report.update(self.engine.health(), sampled_at=time.time(), recent_states=list(self.engine.health_transitions))
         path = self.settings.directory / "input-health.json"
@@ -983,10 +906,8 @@ class MainWindow(QMainWindow):
             return
         self.closed = True
         self.timer.stop()
-        self.update_controller.cancel()
         if self.file_clipboard:
             self.file_clipboard.stop()
-        self.audio_share.stop()
         self.sharing.stop()
         if self.clipboard_sync:
             self.clipboard_sync.stop()
@@ -1013,22 +934,11 @@ def main():
     parser.add_argument('--preview-drop', action='store_true', help='Preview the drop overlay for 12 seconds, without input hooks')
     parser.add_argument('--drop-smoke-test', action='store_true', help='Validate native blur and clean up without hooks or network')
     parser.add_argument('--paste-to', help='Receive offered files into this existing local folder')
-    parser.add_argument('--config-dir', help='Override the per-user config directory (used by the pre-logon service spawn)')
     parser.add_argument('--diagnostics', action='store_true', help='Write local input health counts without key values')
-    parser.add_argument('--audio-probe', help='Capture system audio for 3 seconds and write a JSON report to this path')
     args = parser.parse_args()
-    if args.config_dir:
-        # Must land before any Settings/Identity construction resolves data_dir().
-        os.environ['MOUSESHARE_CONFIG_DIR'] = args.config_dir
     if sys.platform == "win32":
         try:
             ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        except (AttributeError, OSError):
-            pass
-        try:
-            # A stable AppUserModelID gives the taskbar a fresh identity for
-            # this design instead of inheriting the old cached exe icon.
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("io.github.makesail.mouseshare")
         except (AttributeError, OSError):
             pass
     app = QApplication(sys.argv[:1])
@@ -1038,38 +948,6 @@ def main():
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     apply_theme(app)
-    if args.audio_probe:
-        import json
-        import time as _time
-        from array import array
-        from pathlib import Path
-        from .audio_capture import (capture_supported, create_capture, helper_path,
-                                    screen_capture_allowed)
-        result = dict(platform=sys.platform, version=__version__, helper=helper_path(),
-                      supported=capture_supported(), allowed=screen_capture_allowed(),
-                      chunks=0, peak=0, errors=[])
-        capture = None
-        ok, _reason = result['supported']
-        if ok and (sys.platform != 'darwin' or result['allowed']):
-            def on_chunk(pcm):
-                result['chunks'] += 1
-                if result['chunks'] % 10 == 1:
-                    samples = array('h')
-                    samples.frombytes(pcm)
-                    if samples:
-                        result['peak'] = max(result['peak'], max(samples), -min(samples))
-            try:
-                capture = create_capture(on_chunk, lambda message: result['errors'].append(message))
-                capture.start()
-            except Exception as exc:
-                result['errors'].append(str(exc))
-        deadline = _time.monotonic() + 3.0
-        while capture is not None and _time.monotonic() < deadline and not result['errors']:
-            _time.sleep(0.05)
-        if capture is not None:
-            capture.stop()
-        Path(args.audio_probe).write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
-        return 0
     if args.smoke_test:
         import tempfile
         from pathlib import Path
@@ -1080,14 +958,6 @@ def main():
             assert backend.bounds()[2] > 0
             assert isinstance(backend.permissions(), bool)
         assert tr('共享设置') == '共享设置'
-        from .branding import APP_ICON_FILE
-        assert APP_ICON_FILE.is_file(), 'app icon artwork missing from the bundle'
-        if sys.platform in ('darwin', 'win32'):
-            from .audio_capture import capture_supported, playback_supported
-            ok, reason = playback_supported()
-            assert ok, reason
-            ok, reason = capture_supported()
-            assert ok, reason
         print(f"MouseShare {__version__} smoke test OK ({platform.system()} {platform.machine()})")
         return 0
     if args.preview_drop or args.drop_smoke_test:
@@ -1102,17 +972,9 @@ def main():
         return diagnostics_request(True) if args.diagnostics else request(args.paste_to)
 
     if owner(lock):
-        # Another copy owns the lock but may still be cold-starting: Qt load
-        # plus an antivirus first-run scan routinely exceeds 10 s, so a single
-        # timed forward used to give up, DELETE the lock and race the winner —
-        # two full instances, one of them stuck "未连接" on the occupied port.
-        # Keep waiting while the recorded owner is alive; take over only when
-        # it is confirmed gone.
-        while True:
-            if forward(name, outgoing(), START_TIMEOUT):
-                return 0
-            if owner(lock) is None:
-                break
+        # Another copy is running, so wait while it finishes bringing up its socket.
+        if forward(name, outgoing(), START_TIMEOUT):
+            return 0
         discard(lock)
     elif forward(name, outgoing(), PROBE_TIMEOUT):
         return 0
