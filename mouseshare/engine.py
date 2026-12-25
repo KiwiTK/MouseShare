@@ -556,21 +556,30 @@ class Engine:
         self.activity(event)
         kind = event['type']
         if self.state in {'receiving', 'standby'}:
-            # A locked or secure desktop means someone is at this machine, so
-            # local input always wins there even when reclaim-on-input is off:
-            # otherwise their own pointer stays frozen behind a screen they
-            # cannot see, with no way back but a restart.
-            reclaim = self.settings.get('reclaim_on_input', True) or not self.desktop_live
-            if not reclaim:
-                reclaim = self.local_pressure(event)
-            if reclaim and not (kind == 'key' and event.get('key') in MODIFIER_KEYS):
+            # An armed local file drag is unambiguous physical intent: the
+            # source application (Finder / Explorer) owns the drag session, so
+            # a remote injected click cannot arm it. Give the pointer back at
+            # once and let this very sample reach the edge check; otherwise a
+            # drag armed during a hub handoff stalls forever with reclaim-on-
+            # input off, because every local move is dropped here.
+            if self.cross_drag is not None and bool(self.cross_drag()):
                 self.release(True)
-            # This sample is spent either way. Driving it straight into the edge
-            # check would use wherever the hand happened to leave the mouse —
-            # often the very edge the remote cursor came in through — and bounce
-            # control back to the peer on the same movement that took it away.
-            # The next sample is routed normally, once the pointer is ours again.
-            return
+            else:
+                # A locked or secure desktop means someone is at this machine, so
+                # local input always wins there even when reclaim-on-input is off:
+                # otherwise their own pointer stays frozen behind a screen they
+                # cannot see, with no way back but a restart.
+                reclaim = self.settings.get('reclaim_on_input', True) or not self.desktop_live
+                if not reclaim:
+                    reclaim = self.local_pressure(event)
+                if reclaim and not (kind == 'key' and event.get('key') in MODIFIER_KEYS):
+                    self.release(True)
+                # This sample is spent either way. Driving it straight into the edge
+                # check would use wherever the hand happened to leave the mouse —
+                # often the very edge the remote cursor came in through — and bounce
+                # control back to the peer on the same movement that took it away.
+                # The next sample is routed normally, once the pointer is ours again.
+                return
         if self.state in {'sending', 'pending'}:
             message = {k: v for k, v in event.items() if k not in {'x', 'y'} and not k.startswith('_')}
             # oink's DndSourceButton: a physical left-button release is an

@@ -166,6 +166,19 @@ def test_button_up_without_a_cross_screen_drag_emits_nothing(tmp_path):
     assert events == []
 
 
+def test_armed_drag_crosses_directly_out_of_receiving(tmp_path):
+    """A drag armed during a hub handoff must not be swallowed by receiving."""
+    engine, now = setup(tmp_path)
+    engine.settings.set(reclaim_on_input=False)
+    engine.state, engine.controller, engine.flow = 'receiving', False, 'a' * 32
+    engine.cross_drag = lambda: True
+    engine.backend.buttons = {1}
+    for offset in (8, 4, 1):
+        move(engine, now, WIDTH - 1 - offset, 500, 4, 0)
+    assert engine.state == 'pending'
+    assert engine.session.messages[-1]['type'] == 'enter'
+
+
 def test_armed_drag_logs_move_samples_for_diagnosis(tmp_path, monkeypatch):
     engine, now = setup(tmp_path)
     marker, target = tmp_path / '.edge-debug', tmp_path / 'edge-debug.log'
