@@ -1,6 +1,5 @@
 """Transient desktop file drop: invisible while idle, bound to an authenticated peer."""
 import time
-import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer
@@ -120,14 +119,8 @@ class EdgeSensor(QWidget):
 
     def dragEnterEvent(self, event):
         paths = local_files(event.mimeData())
-        if paths and self.owner.cross_screen_mode():
-            accepted = self.owner.begin_drag(self.session, paths)
-        elif paths:
-            accepted = self.owner.begin(self.session, paths, self.side,
-                                        self.mapToGlobal(event.position().toPoint()))
-        else:
-            accepted = False
-        if accepted:
+        if paths and self.owner.begin(self.session, paths, self.side,
+                                      self.mapToGlobal(event.position().toPoint())):
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
         else:
@@ -233,7 +226,6 @@ class EdgePortal(QObject):
         self.surface = DropSurface(self)
         self.active = self.previewing = self.submitted = self.closed = False
         self.session = None
-        self.drag_paths, self.drag_peer = None, ''
         self.control_context = None
         self.enter_generation = 0
         self.released_at = None
@@ -245,73 +237,9 @@ class EdgePortal(QObject):
         self.timer.start()
         QApplication.instance().installEventFilter(self)
 
-    def cross_screen_mode(self):
-        # 旧的「拖到边缘显示投递提示」是显式可选开关；默认走 oink 式的跨屏直接拖放。
-        return (self.window.settings.get('cross_screen_drag', True)
-                and not self.window.settings.get('edge_drop', False))
-
-    def _crossed(self):
-        engine = self.window.engine
-        return (engine.state == 'sending' and self.session is not None
-                and engine.session is self.session and self.session.connected)
-
-    def begin_drag(self, session, paths):
-        """Arm a native drag; the handoff to the peer is the drop, not an edge hint."""
-        if self.previewing or self.active or time.monotonic() < self.cooldown or not self.valid_session(session):
-            return False
-        self.active, self.session, self.submitted = True, session, False
-        self.control_context = self.context()
-        self.drag_paths, self.drag_peer = paths, session.peer_id
-        self.enter_generation += 1
-        self.released_at = None
-        self.hide_sensors()
-        return True
-
-    def cross_drag_armed(self):
-        """Engine predicate: a cross-screen file drag may cross while button 1 is held."""
-        return bool(self.cross_screen_mode() and self.active and self.drag_paths
-                    and not self.submitted and not self.previewing and self.session is not None)
-
-    def finish_local_drag(self):
-        """Release the source OS drag once the pointer has dropped on the peer.
-
-        The physical release is captured and forwarded to the other computer, so
-        the local drag loop never sees it. A tagged synthetic mouse-up ends it
-        without touching the remote pointer.
-        """
-        backend = getattr(self.window, 'backend', None)
-        button = getattr(backend, 'button', None)
-        if button is not None:
-            try:
-                button(1, False)
-            except Exception:
-                pass
-
-    def deliver_cross_screen(self):
-        self.submitted = True
-        paths, session = self.drag_paths, self.session
-        names = [Path(p).name for p in paths[:12]]
-        try:
-            control = getattr(self.window, 'file_clipboard', None)
-            if control and control.allowed():
-                # 复用按需粘贴链路：目标端收到 drag_drop 后取回文件并粘到鼠标落点，
-                # 中转文件随即清理，接收目录不留副本。
-                control.offer_files(paths)
-                session.send(dict(type='drag_drop', drop=uuid.uuid4().hex, count=len(paths), names=names))
-                self.window.share_panel.status.setText(
-                    tr('已拖到 {p0}，正在投放到鼠标位置', p0=session.peer_name))
-            else:
-                self.window.sharing.send_files(paths, peer_id=session.peer_id)
-                self.window.share_panel.status.setText(
-                    tr('已拖到 {p0}，文件将存入其接收目录', p0=session.peer_name))
-        except (OSError, ValueError) as exc:
-            self.window.share_panel.status.setText(exception_text(exc))
-        self.cancel()
-
     def eligible(self):
         state = getattr(self.window, 'ui_state', {})
-        return (not self.closed and not self.window.demo
-                and (self.cross_screen_mode() or self.window.settings.get('edge_drop', False))
+        return (not self.closed and not self.window.demo and self.window.settings.get('edge_drop', False)
                 and self.window.sharing.enabled('files') and state.get('state') in {'local', 'receiving'}
                 and self.window.engine.state in {'local', 'receiving'})
 
@@ -336,14 +264,6 @@ class EdgePortal(QObject):
             if now >= self.preview_deadline:
                 self.cancel()
             return
-        held = 1 in self.window.backend.buttons or 1 in getattr(self.window.backend, 'injected_buttons', set())
-        # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
-        # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
-        if self.active and self.drag_paths and not self.submitted and self._crossed():
-            if not held:
-                self.finish_local_drag()
-                self.deliver_cross_screen()
-            return
         if (not self.eligible() or self.active and (not self.valid_session(self.session)
                 or self.control_context != self.context())):
             self.cancel()
@@ -351,17 +271,7 @@ class EdgePortal(QObject):
             return
         if self.active and self.submitted:
             return  # The short completion timer owns dismissal after a drop.
-        if self.active and self.drag_paths:
-            # Not crossed yet: stay armed while the button is held; releasing
-            # before entering the other computer cancels the pending handoff.
-            if not held:
-                if self.released_at is None:
-                    self.released_at = now
-                elif now-self.released_at >= .18:
-                    self.cancel()
-            else:
-                self.released_at = None
-            return
+        held = 1 in self.window.backend.buttons or 1 in getattr(self.window.backend, 'injected_buttons', set())
         if self.active:
             if not held:
                 if self.released_at is None:
@@ -481,7 +391,6 @@ class EdgePortal(QObject):
         self.enter_generation += 1
         self.active = self.previewing = self.submitted = False
         self.session, self.released_at = None, None
-        self.drag_paths, self.drag_peer = None, ''
         self.control_context = None
         self.cooldown = time.monotonic()+.3
         self.surface.dismiss()
