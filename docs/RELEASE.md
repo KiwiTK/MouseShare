@@ -1,3 +1,15 @@
+MouseShare v0.8.51 · 拖拽落点精确到访达窗口、屏幕录制权限并入系统权限向导 / Precise Finder drop targets and one-time permission setup
+
+本版在 v0.8.50 的「副设备 → 主 Win 拖拽」修复（精确 offer 绑定、全 peer 文件共享判定）基础上，继续修好两处实测问题：
+
+- **Win → Mac 拖拽时访达文件夹窗口变成桌面、文件落到桌面（本次核心）**：接收端的半透明拖拽预览是置顶 Qt 窗口，既会被当成鼠标落点窗口，显示时还可能让 MouseShare 抢前台、把访达文件夹挤到后面；而旧落点解析依赖「访达 front window」的 AppleScript，实测未获自动化授权（-1743），访达窗口也不提供 `AXDocument`，必然回退桌面 —— 所以在文件夹里松手也进桌面。现在预览窗口加 `WindowDoesNotAcceptFocus`、显示前后恢复原前台应用，落点判定跳过 MouseShare 自身窗口；用 Quartz 窗口几何 ↔ Accessibility `AXPosition/AXSize` 精确匹配**指针下那个访达窗口**（已在本机 Finder 实测命中），`AXRaise` 把它置前，交由访达原生粘贴落进该窗口；桌面 / Dock / 其他应用下仍直投桌面，若合成粘贴被拒则兜底投桌面，文件不会丢。也不再触发 AppleScript 的自动化授权弹窗。Win → Win 走资源管理器 COM 路径，本来就不受影响。
+- **屏幕录制权限并入「系统权限」**：权限向导现在是三项（辅助功能、输入监控、**屏幕录制**），各自显示真实状态并打开对应系统设置页，提供「重启 MouseShare」按钮 —— 安装后一次开完三项、重启即生效；软件安装后首启按三项权限判定自动弹向导（原来只看两项键鼠权限）。音频页那个单独的「打开屏幕录制权限设置」按钮已删除，音频自检只报告状态、不申请权限，提示改为指向「系统权限」；README / 安装说明 / 共享说明 / 验收清单同步更新。
+- 验证：新增覆盖「预览窗口不是落点」「访达窗口不误投桌面」「AXRaise 命中正确窗口」「三项权限向导与重启按钮」等测试；全量 501 passed / 30 skipped，ruff 全绿。这轮访达窗口粘贴路径建议安装新版后实机验证一次；共享麦克风仍按计划后置。
+
+**English** — Builds on v0.8.50's fix for dragging from a secondary machine toward the hub Windows PC. Win → Mac drag now lands in the Finder folder window under the pointer instead of always the desktop: the drag preview no longer steals focus or counts as a drop target, Quartz window geometry is matched against Accessibility `AXPosition`/`AXSize` to find the exact Finder window (verified on a real Finder), and `AXRaise` brings it forward for the native paste, with a desktop fallback if paste is refused. The old AppleScript front-window lookup needed Automation approval (-1743) and is no longer used. Screen Recording permission joins Accessibility and Input Monitoring in the single System Permissions guide with a Restart MouseShare button; the first launch after install prompts based on all three, the audio page's separate permission button is gone, and the audio self-test only reports status. 501 passed / 30 skipped, ruff clean. Microphone sharing stays deferred.
+
+---
+
 MouseShare v0.8.50 · 跨屏拖拽反向修复（主 Win 作为接收端）/ Fix drag & drop toward the hub machine
 
 - **副设备 → 主 Win 拖不过去（本次核心）**：0.8.49 的拖拽在「主 Win 作源端」双向成功、但任何副设备往主 Win 拖都没有效果。根因在 hub 的多会话环境：源端 `deliver_cross_screen()` 用 `offer_files()` **广播**文件 offer，接收端 `CrossScreenDrop` 只调 `control.action('paste')`，由 `choose_offer()` 挑「时间戳最新的 offer」。副设备只有一个对端（主 Win），永远选中正确的；主 Win 有多个对端，剪贴板复制粘贴会持续留下别的设备的 offer，于是 `file_request` 发给了错误的机器，拖放源收不到请求，文件自然不出现。同时 `sharing_allowed('files')` 仍按旧的 `network.session`（单个选中对端）判定，而剪贴板早已改为全 peer 判定。
