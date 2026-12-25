@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 ASSETS = ROOT / "build/icons"
-VERSION = "0.8.56"
+VERSION = "0.8.57"
 
 
 def run(*args, timeout=None):
@@ -226,7 +226,7 @@ def main():
         import plistlib
         info = bundle / "Contents/Info.plist"
         content = plistlib.loads(info.read_bytes())
-        content.update({"CFBundleShortVersionString": VERSION, "CFBundleVersion": "62",
+        content.update({"CFBundleShortVersionString": VERSION, "CFBundleVersion": "63",
                         "LSMinimumSystemVersion": "13.0",
                         "CFBundleDevelopmentRegion": "en",
                         "CFBundleLocalizations": ["en", "zh-Hans"],
