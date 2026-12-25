@@ -48,7 +48,19 @@ def native_button_held():
     try:
         if sys.platform == 'darwin':
             import Quartz as Q
-            return bool(Q.CGEventSourceButtonState(Q.kCGEventSourceStateHIDSystemState, 0))
+            # A Finder NSDraggingSession can stop reporting the held button on
+            # the raw HID source while the drag is very much alive. Quartz's
+            # combined session state and AppKit's pressedMouseButtons track the
+            # OS drag session itself, so consult all three before giving up.
+            for state in (Q.kCGEventSourceStateHIDSystemState,
+                          Q.kCGEventSourceStateCombinedSessionState):
+                if Q.CGEventSourceButtonState(state, 0):
+                    return True
+            try:
+                import AppKit
+                return bool(AppKit.NSEvent.pressedMouseButtons() & 1)
+            except (AttributeError, OSError, ValueError, TypeError, ImportError):
+                return False
         if sys.platform == 'win32':
             import ctypes
             return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)

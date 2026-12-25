@@ -442,3 +442,27 @@ def test_native_cursor_pump_is_inert_without_a_cursor_source(rig, monkeypatch):
     monkeypatch.setattr(rig.window.engine, 'physical', moves.append, raising=False)
     rig.portal._pump_native_drag_cursor(0.0)
     assert moves == []
+
+
+def test_native_button_held_falls_back_to_drag_session_sources(monkeypatch):
+    """A Finder drag session may hide the button from the raw HID event source."""
+    import sys
+    import types
+    from unittest.mock import patch
+
+    from mouseshare.engine import native_button_held
+
+    quartz = types.SimpleNamespace(
+        kCGEventSourceStateHIDSystemState=1,
+        kCGEventSourceStateCombinedSessionState=2,
+        CGEventSourceButtonState=lambda state, button: state == 2)
+    appkit = types.SimpleNamespace(
+        NSEvent=types.SimpleNamespace(pressedMouseButtons=lambda: 1))
+    monkeypatch.setitem(sys.modules, 'Quartz', quartz)
+    monkeypatch.setitem(sys.modules, 'AppKit', appkit)
+    with patch.object(sys, 'platform', 'darwin'):
+        assert native_button_held()  # combined session state sees the drag
+        quartz.CGEventSourceButtonState = lambda state, button: False
+        assert native_button_held()  # NSEvent sees the drag
+        appkit.NSEvent.pressedMouseButtons = lambda: 0
+        assert not native_button_held()

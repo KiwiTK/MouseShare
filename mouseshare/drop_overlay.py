@@ -577,7 +577,8 @@ class EdgePortal(QObject):
         physical_held = (1 in self.window.backend.buttons
                          or 1 in getattr(self.window.backend, 'injected_buttons', set()))
         qt_held = bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton)
-        held = physical_held or qt_held or native_button_held()
+        native_held = native_button_held()
+        held = physical_held or qt_held or native_held
         # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
         # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
         # 交接期间（pending/sending）跳过下面的 eligible/context 检查，否则
@@ -632,8 +633,14 @@ class EdgePortal(QObject):
             # before entering the other computer cancels the pending handoff.
             if not held:
                 if self.released_at is None:
+                    log('drag arm hold lost', physical=physical_held, qt=qt_held,
+                        native=native_held, state=self.window.engine.state,
+                        generation=self._native_drag_generation)
                     self.released_at = now
                 elif now-self.released_at >= .18:
+                    log('drag arm canceled', reason='button_not_held',
+                        state=self.window.engine.state,
+                        generation=self._native_drag_generation)
                     self.cancel()
             else:
                 self.released_at = None
