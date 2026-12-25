@@ -9,6 +9,12 @@ from collections import deque
 from .i18n import tr
 
 MAX_BUFFERED_CHUNKS = 10  # about 200 ms of 20 ms chunks
+MAX_PLAYER_BLOCKSIZE = 512  # CoreAudio rejects larger blocks on macOS
+
+
+def player_blocksize(rate):
+    """20 ms blocks, clamped to the CoreAudio limit (14..512 frames)."""
+    return max(1, min(int(rate) // 50, MAX_PLAYER_BLOCKSIZE))
 
 
 class SpeakerPlayback:
@@ -47,7 +53,7 @@ class SpeakerPlayback:
             if speaker is None:
                 self.error = tr('没有找到默认扬声器，无法播放共享声音')
                 return
-            frames = max(1, self.rate // 50)  # 20 ms blocks for low latency
+            frames = player_blocksize(self.rate)
             with speaker.player(samplerate=self.rate, channels=self.channels, blocksize=frames) as player:
                 while not self.stopped.is_set():
                     with self.lock:

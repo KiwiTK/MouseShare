@@ -13,7 +13,8 @@ from mouseshare.audio import (CHANNELS, CHUNK_BYTES, ROLES, SAMPLE_RATE, AudioSh
                               capability, valid_role)
 from mouseshare.audio_capture import (AudioCaptureError, MacScreenCapture,
                                       float_to_pcm16, create_capture)
-from mouseshare.audio_playback import MAX_BUFFERED_CHUNKS, SpeakerPlayback
+from mouseshare.audio_playback import (MAX_BUFFERED_CHUNKS, MAX_PLAYER_BLOCKSIZE,
+                                        SpeakerPlayback, player_blocksize)
 from mouseshare.audio_ui import AudioPanel
 from mouseshare.config import Settings
 from mouseshare.protocol import frame, valid_input
@@ -328,3 +329,9 @@ def test_speaker_playback_drops_oldest_when_buffer_fills():
         playback.feed(bytes([index % 256]))
     assert len(playback.chunks) == MAX_BUFFERED_CHUNKS
     assert playback.chunks[0] == bytes([3])
+
+
+def test_player_blocksize_fits_coreaudio_range():
+    assert player_blocksize(SAMPLE_RATE) == MAX_PLAYER_BLOCKSIZE == 512
+    assert player_blocksize(8000) == 160
+    assert 14 <= player_blocksize(SAMPLE_RATE) <= 512
