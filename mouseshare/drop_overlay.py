@@ -70,6 +70,27 @@ def mac_drag_paths(board=None):
         return []
 
 
+def mac_drag_alive(change=None):
+    """Whether NSDragPboard still carries the same in-flight Finder drag.
+
+    During an NSDraggingSession macOS stops reporting the left button to every
+    out-of-process query (HIDSystemState, CombinedSessionState and NSEvent), so
+    button state is not a usable "still dragging" signal. The drag pasteboard
+    keeps the same changeCount and file list for the whole session; it changes
+    only when the user drops or cancels the drag.
+    """
+    if change is None:
+        return False
+    board = mac_drag_board()
+    if board is None:
+        return False
+    try:
+        current = getattr(board, 'changeCount', None)
+        return callable(current) and current() == change and bool(mac_drag_paths(board))
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return False
+
+
 def edge_regions(layout, local_id, bounds, peers, legacy_side='right', selected='', *, desktop_bounds=None):
     """Map physical monitor contacts to Qt edge strips on the current display."""
     left, top, width, height = bounds.x(), bounds.y(), bounds.width(), bounds.height()
@@ -531,6 +552,16 @@ class EdgePortal(QObject):
             self._native_drag_generation = change
         return armed
 
+    def _native_drag_active(self):
+        """True while a Finder drag armed from NSDragPboard is still in flight.
+
+        Returns None for drags armed by Qt sensors (Windows OLE, etc.), where
+        button state remains the authority.
+        """
+        if self._native_drag_generation is None:
+            return None
+        return mac_drag_alive(self._native_drag_generation)
+
     def _pump_native_drag_cursor(self, now):
         """Feed the engine a move sample when a Finder drag hides mouse events.
 
@@ -594,7 +625,10 @@ class EdgePortal(QObject):
                 # Release detection is event-driven (Engine.physical -> auxiliary
                 # -> handle_event). Qt's button state is deliberately ignored
                 # here: an OLE drag keeps it pressed until the native loop ends.
-                if not (physical_held or native_button_held()):
+                # A Finder drag armed from NSDragPboard stays alive until its
+                # drag board changes, even though macOS reports no button.
+                board_active = self._native_drag_active()
+                if board_active is not True and not (physical_held or native_button_held()):
                     # Fallback for a hook that reports the release only as an
                     # empty button set. Engine.physical() needs {1} to permit
                     # the crossing at all, so an empty set here is a release,
@@ -631,14 +665,22 @@ class EdgePortal(QObject):
         if self.active and self.drag_paths:
             # Not crossed yet: stay armed while the button is held; releasing
             # before entering the other computer cancels the pending handoff.
-            if not held:
+            # For a Finder drag armed from NSDragPboard, the drag board is the
+            # authority: macOS hides the button from every query during an
+            # NSDraggingSession, so button state used to cancel the arm ~0.18s
+            # after creation (drag arm hold lost: all three sources false).
+            board_active = self._native_drag_active()
+            alive = board_active if board_active is not None else held
+            if not alive:
                 if self.released_at is None:
                     log('drag arm hold lost', physical=physical_held, qt=qt_held,
-                        native=native_held, state=self.window.engine.state,
+                        native=native_held, board=board_active,
+                        state=self.window.engine.state,
                         generation=self._native_drag_generation)
                     self.released_at = now
                 elif now-self.released_at >= .18:
-                    log('drag arm canceled', reason='button_not_held',
+                    log('drag arm canceled',
+                        reason='drag_board_ended' if board_active is False else 'button_not_held',
                         state=self.window.engine.state,
                         generation=self._native_drag_generation)
                     self.cancel()

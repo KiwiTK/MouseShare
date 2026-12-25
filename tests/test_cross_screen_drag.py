@@ -444,6 +444,56 @@ def test_native_cursor_pump_is_inert_without_a_cursor_source(rig, monkeypatch):
     assert moves == []
 
 
+def test_finder_drag_survives_hidden_button_while_drag_board_is_alive(rig, monkeypatch, tmp_path):
+    """NSDragPboard keeps a Finder drag armed when macOS reports no button at all."""
+    import time as clock
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    _fake_drag_board(monkeypatch, [str(source)], 7)
+    native = [True]
+    monkeypatch.setattr('mouseshare.drop_overlay.native_button_held', lambda: native[0])
+    rig.window.backend.buttons = set()
+    positions = iter([(1880.0, 500.0)] + [(1910.0, 500.0)] * 4)
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_cursor_position', lambda: next(positions))
+    moves = []
+    monkeypatch.setattr(rig.window.engine, 'physical', moves.append, raising=False)
+    assert rig.portal.arm_from_native_drag([(rig.peer.peer_id, 'right', None)])
+    native[0] = False  # macOS stops reporting the button during NSDraggingSession
+    rig.window.backend.last_local = 0.0
+    now = clock.monotonic()
+    for _ in range(4):
+        now += 0.2  # well past the 0.18s button-release grace period
+        monkeypatch.setattr('mouseshare.drop_overlay.time.monotonic', lambda: now)
+        rig.portal.refresh()
+    assert rig.portal.active and rig.portal.drag_paths == [str(source)]
+    assert rig.portal.released_at is None
+    assert moves and moves[0]['x'] == 1910.0
+
+
+def test_finder_drag_cancels_when_drag_board_ends(rig, monkeypatch, tmp_path):
+    """A drop or Finder cancellation ends the drag board and clears the arm."""
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    generation = [7]
+    board = SimpleNamespace(changeCount=lambda: generation[0])
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_drag_board', lambda: board)
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_drag_paths',
+                        lambda b=None: [str(source)] if generation[0] == 7 else [])
+    native = [True]
+    monkeypatch.setattr('mouseshare.drop_overlay.native_button_held', lambda: native[0])
+    rig.window.backend.buttons = set()
+    assert rig.portal.arm_from_native_drag([(rig.peer.peer_id, 'right', None)])
+    native[0] = False
+    rig.portal.refresh()
+    assert rig.portal.active
+    generation[0] = 8
+    rig.portal.refresh()
+    assert rig.portal.active, 'single lost sample must not cancel immediately'
+    rig.portal.released_at -= 1.0
+    rig.portal.refresh()
+    assert not rig.portal.active and rig.portal.drag_paths is None
+
+
 def test_native_button_held_falls_back_to_drag_session_sources(monkeypatch):
     """A Finder drag session may hide the button from the raw HID event source."""
     import sys
