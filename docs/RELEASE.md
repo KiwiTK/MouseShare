@@ -1,3 +1,15 @@
+MouseShare v0.8.55 · 修复副 Mac Finder 拖拽期按键状态失真导致武装被静默取消 / Keep macOS armed drags alive through Finder's drag session
+
+v0.8.54 的日志显示副 Mac 的 `NSDragPboard` 兜底武装已成功，但 0.3 秒后 `armed-move` 打点出现 `buttons=[] native=0`，`refresh()` 误判鼠标已松手并在 0.18 秒后静默 `cancel()` 武装；此后光标采样与引擎跨屏判定全部停止，文件始终过不去。本版修复按键状态来源并补全取消诊断。
+
+- **按键状态多源兜底**：macOS `native_button_held()` 在 `CGEventSourceStateHIDSystemState` 之外，依次查询 `CGEventSourceStateCombinedSessionState` 与 `NSEvent.pressedMouseButtons() & 1`，任一为真即认为左键按住，覆盖 Finder `NSDraggingSession` 隐藏原始 HID 按键的情况。
+- **取消原因可见**：新增 `drag arm hold lost`（含 `physical/qt/native` 三个按键源分量）与 `drag arm canceled reason=button_not_held` 诊断打点，消除「武装成功却没有后续」的日志盲区。
+- 验证：全量 521 passed / 30 skipped，ruff 全绿，模拟 Linux 平台原生拖拽测试通过。共享麦克风列为下一版本计划。
+
+**English** — v0.8.54 logs showed that `NSDragPboard` fallback arming succeeded on the secondary Mac, but 0.3 s later `armed-move` reported `buttons=[] native=0`: `refresh()` mistook this for a mouse release and silently cancelled the arm after 0.18 s, stopping both cursor sampling and the engine's edge crossing. macOS `native_button_held()` now also checks `CGEventSourceStateCombinedSessionState` and `NSEvent.pressedMouseButtons() & 1` so a Finder `NSDraggingSession` cannot hide the held button. New `drag arm hold lost` and `drag arm canceled` diagnostics expose all three button sources and the cancellation reason. 521 passed / 30 skipped, ruff clean. Microphone sharing remains planned for the next release.
+
+---
+
 MouseShare v0.8.54 · 修复副 Mac / 副 Win 武装后仍拖不到主 Win / Fix armed drags stalling on secondary macOS and Windows hosts
 
 v0.8.53 中两台副机的 `NSDragPboard` / `sensor dragEnter` 兜底武装均已生效（`native drag arm {"armed": true}` / `source begin_drag`），但之后始终没有 `source drag_enter`：新的诊断日志显示两次武装都发生在 `state=receiving`，而引擎在 `receiving` 分支会丢弃本地移动采样，导致指针永远到不了跨屏边缘判定。本版针对这一共同根因修复，同时补强 macOS 拖拽期光标采样与跨平台 CI 测试。
