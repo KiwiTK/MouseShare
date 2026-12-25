@@ -27,6 +27,13 @@ def local_files(mime):
     return [url.toLocalFile() for url in urls]
 
 
+# Both Windows OLE and macOS NSDraggingSession can hide the left button from
+# every out-of-process query while a native file drag is active. Both secondary
+# host logs showed physical/qt/native all false shortly after begin_drag, so an
+# armed drag gets a short grace window to reach the edge on button state alone.
+ARM_HOLD_GRACE = 2.5
+
+
 def mac_cursor_position():
     """Current OS cursor location, independent of the HID event tap."""
     if sys.platform != 'darwin':
@@ -37,6 +44,28 @@ def mac_cursor_position():
         return float(point.x), float(point.y)
     except (AttributeError, OSError, ValueError, TypeError, ImportError):
         return None
+
+
+def win_cursor_position():
+    """Current OS cursor location on Windows, independent of raw input."""
+    if sys.platform != 'win32':
+        return None
+    try:
+        import ctypes
+        class POINT(ctypes.Structure):
+            _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
+        point = POINT()
+        if ctypes.windll.user32.GetCursorPos(ctypes.byref(point)):
+            return float(point.x), float(point.y)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None
+    return None
+
+
+def native_cursor_position():
+    """Cross-platform cursor sample for a drag that starves the HID tap."""
+    pos = mac_cursor_position()
+    return pos if pos is not None else win_cursor_position()
 
 
 def mac_drag_board():
@@ -317,6 +346,7 @@ class EdgePortal(QObject):
         self._crossed_at = 0.0
         self._native_drag_generation = None
         self._native_cursor = None
+        self._armed_at = 0.0
         self.cooldown = 0
         self.preview_deadline = 0
         self.timer = QTimer(self)
@@ -412,6 +442,7 @@ class EdgePortal(QObject):
         self.enter_generation += 1
         self.released_at = None
         self._native_cursor = None
+        self._armed_at = time.monotonic()
         self.hide_sensors()
         status = getattr(getattr(self.window, 'share_panel', None), 'status', None)
         if status is not None:
@@ -556,11 +587,25 @@ class EdgePortal(QObject):
         """True while a Finder drag armed from NSDragPboard is still in flight.
 
         Returns None for drags armed by Qt sensors (Windows OLE, etc.), where
-        button state remains the authority.
+        the drag session has no out-of-process liveness query.
         """
         if self._native_drag_generation is None:
             return None
         return mac_drag_alive(self._native_drag_generation)
+
+    def _drag_session_alive(self, now, held):
+        """Whether an armed drag is still active, even when button queries lie.
+
+        NSDragPboard is authoritative on macOS. On both platforms an armed drag
+        gets ARM_HOLD_GRACE seconds to reach the edge without a button signal,
+        because Finder's NSDraggingSession and Windows' OLE drag loop both take
+        ownership of the button and can make all three button sources report
+        false while the user is still dragging.
+        """
+        board = self._native_drag_active()
+        if board is not None:
+            return board
+        return bool(held) or now - getattr(self, '_armed_at', 0.0) < ARM_HOLD_GRACE
 
     def _pump_native_drag_cursor(self, now):
         """Feed the engine a move sample when a Finder drag hides mouse events.
@@ -577,7 +622,7 @@ class EdgePortal(QObject):
             return
         if now - getattr(self.window.backend, 'last_local', 0.0) < .08:
             return  # the normal HID tap is already feeding samples
-        pos = mac_cursor_position()
+        pos = native_cursor_position()
         if pos is None:
             return
         previous = self._native_cursor
@@ -628,13 +673,16 @@ class EdgePortal(QObject):
                 # A Finder drag armed from NSDragPboard stays alive until its
                 # drag board changes, even though macOS reports no button.
                 board_active = self._native_drag_active()
-                if board_active is not True and not (physical_held or native_button_held()):
-                    # Fallback for a hook that reports the release only as an
-                    # empty button set. Engine.physical() needs {1} to permit
-                    # the crossing at all, so an empty set here is a release,
-                    # never a stale sample taken just as we crossed.
-                    # Qt's button state is deliberately ignored: an OLE drag
-                    # keeps it pressed until the native loop ends.
+                # Polling is only a fallback for a tap that never forwards the
+                # physical button-up. Don't deliver the instant we cross: the
+                # user still needs to move to the target folder on the peer.
+                # Engine.physical() -> handle_event(drag_release) is the primary
+                # release signal and bypasses this grace window completely.
+                released = (board_active is False or (
+                    board_active is None
+                    and not (physical_held or native_button_held())
+                    and now - getattr(self, '_armed_at', 0.0) >= ARM_HOLD_GRACE))
+                if released:
                     self.finish_local_drag()
                     self.deliver_cross_screen()
                     return
@@ -670,11 +718,12 @@ class EdgePortal(QObject):
             # NSDraggingSession, so button state used to cancel the arm ~0.18s
             # after creation (drag arm hold lost: all three sources false).
             board_active = self._native_drag_active()
-            alive = board_active if board_active is not None else held
+            alive = self._drag_session_alive(now, held)
             if not alive:
                 if self.released_at is None:
                     log('drag arm hold lost', physical=physical_held, qt=qt_held,
                         native=native_held, board=board_active,
+                        armed_age=round(now - getattr(self, '_armed_at', 0.0), 2),
                         state=self.window.engine.state,
                         generation=self._native_drag_generation)
                     self.released_at = now
@@ -810,6 +859,7 @@ class EdgePortal(QObject):
         self.drag_token = ''
         self._crossed_at = 0.0
         self._native_cursor = None
+        self._armed_at = 0.0
         self.control_context = None
         self._handoff_notified = False
         self.cooldown = time.monotonic()+.3

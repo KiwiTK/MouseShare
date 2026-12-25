@@ -66,10 +66,9 @@ def test_native_drag_arms_edge_crossing_and_waits_for_release(rig):
     window.engine.state, window.engine.session = 'sending', rig.peer
     portal.refresh()
     assert portal.active and portal.drag_paths and not rig.offers
-    window.backend.buttons = set()
     released = []
     window.backend.button = lambda button, down: released.append((button, down))
-    portal.refresh()
+    portal.handle_event({'type': 'drag_release'})
     assert released == [(1, False)]
     assert len(rig.offers) == 1 and not portal.active and not portal.cross_drag_armed()
 
@@ -83,8 +82,7 @@ def test_handoff_delivers_files_without_showing_edge_hint(rig):
     assert portal._crossed()
     portal.refresh()
     assert not rig.offers, '仍按着鼠标键时只是在远端移动，不应提前投递'
-    rig.window.backend.buttons = set()
-    portal.refresh()
+    portal.handle_event({'type': 'drag_release'})
     assert rig.offers == [['/tmp/photo.png', '/tmp/notes.txt']]
     assert not rig.sends, '按需链路可用时不应直接落到接收目录'
     drop = [m for m in rig.messages if m.get('type') == 'drag_drop']
@@ -104,8 +102,7 @@ def test_falls_back_to_direct_send_when_file_clipboard_is_disabled(rig):
     rig.window.file_clipboard.allowed = lambda: False
     assert rig.portal.begin_drag(rig.peer, ['/tmp/photo.png'])
     rig.window.engine.state, rig.window.engine.session = 'sending', rig.peer
-    rig.window.backend.buttons = set()
-    rig.portal.refresh()
+    rig.portal.handle_event({'type': 'drag_release'})
     assert not rig.offers and len(rig.sends) == 1
     assert rig.sends[0][1]['peer_id'] == B
 
@@ -147,8 +144,7 @@ def test_pending_handoff_does_not_cancel_the_drag(rig):
     window.engine.state, window.engine.session = 'sending', rig.peer
     portal.refresh()
     assert portal.active and portal.drag_paths
-    window.backend.buttons = set()
-    portal.refresh()
+    portal.handle_event({'type': 'drag_release'})
     assert len(rig.offers) == 1
 
 
@@ -169,8 +165,7 @@ def test_pending_handoff_delivers_on_release_once_peer_is_set(rig):
     assert portal._crossed()
     portal.refresh()
     assert portal.active and not rig.offers
-    window.backend.buttons = set()
-    portal.refresh()
+    portal.handle_event({'type': 'drag_release'})
     assert len(rig.offers) == 1 and not portal.active
 
 
@@ -442,6 +437,21 @@ def test_native_cursor_pump_is_inert_without_a_cursor_source(rig, monkeypatch):
     monkeypatch.setattr(rig.window.engine, 'physical', moves.append, raising=False)
     rig.portal._pump_native_drag_cursor(0.0)
     assert moves == []
+
+
+def test_ole_drag_survives_hidden_button_without_early_edge_delivery(rig, monkeypatch):
+    """Windows OLE hides the button too; the arm and the handoff must both survive."""
+    monkeypatch.setattr('mouseshare.drop_overlay.native_button_held', lambda: False)
+    monkeypatch.setattr('mouseshare.drop_overlay.native_cursor_position', lambda: None)
+    rig.window.backend.buttons = set()
+    assert rig.portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    rig.portal.refresh()
+    assert rig.portal.active and rig.portal.drag_paths, 'arm canceled despite grace window'
+    rig.window.engine.state, rig.window.engine.session = 'sending', rig.peer
+    rig.portal.refresh()
+    assert rig.portal.active and not rig.offers, 'delivered at the edge before release'
+    rig.portal.handle_event({'type': 'drag_release'})
+    assert len(rig.offers) == 1 and not rig.portal.active
 
 
 def test_finder_drag_survives_hidden_button_while_drag_board_is_alive(rig, monkeypatch, tmp_path):
