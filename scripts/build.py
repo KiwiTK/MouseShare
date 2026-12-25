@@ -171,6 +171,13 @@ def create_dmg(stage, target):
     raise RuntimeError(f"hdiutil create failed: {error}")
 
 
+def make_helper_executable(bundle):
+    """PyInstaller data extraction drops the exec bit on the macOS audio helper."""
+    for path in bundle.rglob('audiocap'):
+        if path.is_file():
+            path.chmod(0o755)
+
+
 def main():
     os.chdir(ROOT)
     log("rendering icons")
@@ -182,7 +189,9 @@ def main():
                "--collect-submodules", "mouseshare", "--collect-data", "mouseshare",
                # Frozen macOS builds have no OS trust store for Python's ssl;
                # certifi's cacert.pem lets the manual updater verify GitHub.
-               "--collect-data", "certifi"]
+               "--collect-data", "certifi",
+               "--collect-submodules", "soundcard", "--collect-data", "soundcard",
+               "--hidden-import", "soundcard", "--hidden-import", "numpy"]
     if sys.platform == "darwin":
         # --strip is POSIX only: on Windows PyInstaller hands MSVC runtime DLLs
         # to MinGW's strip, which rewrites them into images the loader rejects,
@@ -197,11 +206,12 @@ def main():
     prune(DIST / ("MouseShare.app" if sys.platform == "darwin" else "MouseShare"))
     if sys.platform == "darwin":
         bundle = DIST / "MouseShare.app"
+        make_helper_executable(bundle)
         strip_libraries(bundle)
         import plistlib
         info = bundle / "Contents/Info.plist"
         content = plistlib.loads(info.read_bytes())
-        content.update({"CFBundleShortVersionString": "0.8.44", "CFBundleVersion": "52",
+        content.update({"CFBundleShortVersionString": "0.8.45", "CFBundleVersion": "52",
                         "LSMinimumSystemVersion": "13.0",
                         "CFBundleDevelopmentRegion": "en",
                         "CFBundleLocalizations": ["en", "zh-Hans"],
@@ -234,7 +244,7 @@ def main():
         shutil.copytree(bundle, stage / bundle.name, symlinks=True)
         (stage / "Applications").symlink_to("/Applications")
         shutil.copyfile(ROOT / "docs/INSTALL-macOS.txt", stage / "INSTALL.txt")
-        target = DIST / f"MouseShare-0.8.44-macOS-{platform.machine()}.dmg"
+        target = DIST / f"MouseShare-0.8.45-macOS-{platform.machine()}.dmg"
         create_dmg(stage, target)
     elif sys.platform == "win32":
         licenses(DIST / "MouseShare/licenses")
@@ -256,7 +266,7 @@ def main():
         compiler = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
         run(compiler, ROOT / "packaging/windows.iss", timeout=600)
         shutil.copyfile(ROOT / "docs/INSTALL-Windows.txt", DIST / "MouseShare/INSTALL.txt")
-        shutil.make_archive(str(DIST / "MouseShare-0.8.44-Windows-x64-portable"), "zip",
+        shutil.make_archive(str(DIST / "MouseShare-0.8.45-Windows-x64-portable"), "zip",
                             DIST, "MouseShare")
     elif sys.platform.startswith("linux"):
         licenses(DIST / "MouseShare/licenses")
@@ -265,7 +275,7 @@ def main():
         run(DIST / "MouseShare/MouseShare", "--drop-smoke-test", timeout=300)
         sys.path.insert(0, str(ROOT / "packaging"))
         from linux import build_linux
-        build_linux(ROOT, DIST, "0.8.44")
+        build_linux(ROOT, DIST, "0.8.45")
     else:
         raise RuntimeError("Unsupported build platform")
 

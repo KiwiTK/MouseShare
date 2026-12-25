@@ -199,6 +199,7 @@ class SharingService:
         self.clip_thread = None
         self.clip_seen = OrderedDict()
         self.authorize_request = lambda peer, offer, request: False
+        self.audio_incoming = None
         network.on_data = self.receive
 
     def enabled(self, kind):
@@ -405,6 +406,10 @@ class SharingService:
             self._receive_clipboard(channel.sock, header, control)
         elif header.get('type') == 'files':
             self._receive_files(channel, header)
+        elif header.get('type') == 'audio':
+            if self.audio_incoming is None:
+                raise ProtocolError("Audio sharing unavailable")
+            self.audio_incoming(channel, header)
         else:
             raise ProtocolError("Unknown sharing request")
 
