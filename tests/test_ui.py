@@ -5,7 +5,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from mouseshare.app import MainWindow
 from mouseshare.config import Settings
@@ -145,7 +145,20 @@ def test_sharing_preferences_apply_without_touching_pairing_and_form(window, app
     window.resize(940, 720)
     window.show()
     app.processEvents()
-    assert panel.isVisible() and panel.directory.isReadOnly()
+    assert panel.isVisible() and not hasattr(panel, 'directory')
+
+
+def test_removed_manual_send_surfaces_are_gone(window, app):
+    """文件传输、右键扩展、同步当前剪贴板、预先接收均已移除，界面不再出现入口。"""
+    panel = window.share_panel
+    labels = " ".join(w.text() for w in panel.findChildren(QLabel))
+    buttons = " ".join(w.text() for w in panel.findChildren(QPushButton))
+    for phrase in ('文件传输', '发送到另一台电脑', '选择文件', '选择文件夹', '发送已复制的文件',
+                   '文件发送目标', '接收目录', '更改目录', '同步当前剪贴板', '预先接收',
+                   '接收文件到此处', '文件管理器右键菜单', '预览投递效果'):
+        assert phrase not in labels and phrase not in buttons
+    for attribute in ('drop', 'recipient', 'directory', 'prefetch', 'context_menu'):
+        assert not hasattr(panel, attribute)
 
 
 def test_completed_transfer_leaves_no_history_and_no_manual_clear(window, app, tmp_path):

@@ -70,7 +70,7 @@ class PermissionGuide(QDialog):
         elif self.platform.startswith('linux'):
             box, section = card(tr('Linux 桌面会话'))
             section.addWidget(text_label(tr('X11／Xorg：以登录桌面的普通用户启动 MouseShare，点击「重新检查」。安装 .deb 后系统库会自动安装；便携包请按安装说明补齐依赖。'), 'hint', True))
-            section.addWidget(text_label(tr('Wayland：请注销，在登录界面的会话菜单选择「Ubuntu on Xorg」或 「Plasma (X11)」，登录后重新打开。当前版本的 Wayland 可使用文件传输；剪贴板提供前台手动同步。'), 'hint', True))
+            section.addWidget(text_label(tr('Wayland：请注销，在登录界面的会话菜单选择「Ubuntu on Xorg」或 「Plasma (X11)」，登录后重新打开。当前版本的 Wayland 可使用文件共享；剪贴板提供前台手动同步。'), 'hint', True))
             section.addWidget(text_label(tr('无需 root、input 组或放宽 X11 访问控制。远程 SSH 和无图形桌面环境可先完成安装，在实际桌面登录后使用键鼠共享。'), 'hint', True))
             body.addWidget(box)
         else:

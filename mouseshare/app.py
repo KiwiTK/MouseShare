@@ -267,8 +267,6 @@ class MainWindow(QMainWindow):
             metadata[key] = dict(name=peer.get('name', key[:8]), connected=bool(session),
                                  screen=getattr(session, 'peer_screen', {}))
         self.layout_editor.update_devices(metadata)
-        if hasattr(self, 'share_panel'):
-            self.share_panel.update_recipients()
         if hasattr(self, 'audio_panel'):
             self.audio_panel.refresh()
 
@@ -727,19 +725,17 @@ class MainWindow(QMainWindow):
         self.permission_button.setToolTip(state["error"] or tr('检查辅助功能和输入监控权限'))
         self.update_map()
         self.update_actions()
-        self.share_panel.update_recipients()
         self.tray.setToolTip(tr('MouseShare · {title}', title=title))
         if state.get('paused') or state.get('system_blocked') or not state['connected']:
             self.sharing.pause()
         if hasattr(self, 'share_panel'):
-            self.share_panel.drop.setEnabled(self.sharing_allowed('files') and self.settings.get('file_sharing', True))
             session = self.network.session
             if not state['connected']:
                 self.share_panel.status.setText(tr('连接另一台电脑后即可共享文件与剪贴板'))
             elif session and 'sharing-v1' not in getattr(session, 'peer_features', []):
                 self.share_panel.status.setText(tr('文件与剪贴板需要两端均升级至 v0.3.0 或更新版本'))
             elif state.get('paused') or state.get('system_blocked'):
-                self.share_panel.status.setText(tr('内容共享已暂停；恢复共享后重新复制／发送'))
+                self.share_panel.status.setText(tr('内容共享已暂停；恢复共享后重新复制'))
             elif not previous_state.get('connected'):
                 self.share_panel.status.setText(tr('内容共享已就绪，重新复制要同步的内容'))
                 if getattr(self, 'clipboard_sync', None):

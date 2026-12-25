@@ -23,7 +23,7 @@ HID_BUTTONS = {hid: code for code, hid in BUTTONS.items()}
 def session_problem(environ=None):
     env = os.environ if environ is None else environ
     if env.get('XDG_SESSION_TYPE', '').lower() == 'wayland' or env.get('WAYLAND_DISPLAY'):
-        return tr('当前为 Wayland 会话。键鼠共享请注销后选择 X11／Xorg 会话；文件传输可继续使用。')
+        return tr('当前为 Wayland 会话。键鼠共享请注销后选择 X11／Xorg 会话；文件共享可继续使用。')
     if not env.get('DISPLAY'):
         return tr('未找到 X11 桌面。请在已登录的图形桌面中启动 MouseShare。')
     return ''
