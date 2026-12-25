@@ -14,7 +14,7 @@ from .i18n_widgets import QWidget
 from .topology import Rect
 from .displays import contact_rects
 
-EDGE_WIDTH = 14
+EDGE_WIDTH = 20
 
 
 def local_files(mime):
@@ -237,6 +237,7 @@ class EdgePortal(QObject):
         self.control_context = None
         self.enter_generation = 0
         self.released_at = None
+        self._handoff_notified = False
         self.cooldown = 0
         self.preview_deadline = 0
         self.timer = QTimer(self)
@@ -252,7 +253,10 @@ class EdgePortal(QObject):
 
     def _crossed(self):
         engine = self.window.engine
-        return (engine.state == 'sending' and self.session is not None
+        # 'pending' is already a committed handoff (begin() sent 'enter' and
+        # set engine.session); waiting for 'sending' meant a drag released
+        # during a slow handshake was silently cancelled.
+        return (engine.state in {'pending', 'sending'} and self.session is not None
                 and engine.session is self.session and self.session.connected)
 
     def _in_handoff(self):
@@ -277,6 +281,9 @@ class EdgePortal(QObject):
         self.enter_generation += 1
         self.released_at = None
         self.hide_sensors()
+        status = getattr(getattr(self.window, 'share_panel', None), 'status', None)
+        if status is not None:
+            status.setText(tr('跨屏拖拽已就绪，拖进 {p0} 后松手', p0=session.peer_name))
         return True
 
     def cross_drag_armed(self):
@@ -348,7 +355,13 @@ class EdgePortal(QObject):
             if now >= self.preview_deadline:
                 self.cancel()
             return
-        held = 1 in self.window.backend.buttons or 1 in getattr(self.window.backend, 'injected_buttons', set())
+        # A native OLE file drag owns the button state on Windows: the raw-input
+        # backend may report no buttons at all while the left button is held.
+        # Qt still knows, so use it too or the edge sensors never appear and
+        # the drag can never be armed in the first place.
+        held = (1 in self.window.backend.buttons
+                or 1 in getattr(self.window.backend, 'injected_buttons', set())
+                or bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton))
         # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
         # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
         # 交接期间（pending/sending）跳过下面的 eligible/context 检查，否则
@@ -359,6 +372,11 @@ class EdgePortal(QObject):
             elif self._crossed() and not held:
                 self.finish_local_drag()
                 self.deliver_cross_screen()
+            elif not self._handoff_notified:
+                self._handoff_notified = True
+                status = getattr(getattr(self.window, 'share_panel', None), 'status', None)
+                if status is not None:
+                    status.setText(tr('已进入 {p0}，松手即投递', p0=self.session.peer_name))
             return
         if (not self.eligible() or self.active and (not self.valid_session(self.session)
                 or self.control_context != self.context())):
@@ -499,6 +517,7 @@ class EdgePortal(QObject):
         self.session, self.released_at = None, None
         self.drag_paths, self.drag_peer = None, ''
         self.control_context = None
+        self._handoff_notified = False
         self.cooldown = time.monotonic()+.3
         self.surface.dismiss()
         self.hide_sensors()

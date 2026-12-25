@@ -16,6 +16,88 @@ from ctypes import wintypes
 from pathlib import Path
 
 
+_MAC_FINDER_OWNERS = {'访达', 'Finder'}
+_MAC_OVERLAY_OWNERS = {'程序坞', 'Dock', 'Window Server', 'SystemUIServer'}
+
+
+def _mac_cursor_windows():
+    """(cursor point, front-to-back on-screen window list) via Quartz."""
+    try:
+        from Quartz import (CGEventCreate, CGEventGetLocation,
+                            CGWindowListCopyWindowInfo,
+                            kCGWindowListOptionOnScreenOnly)
+        event = CGEventCreate(None)
+        point = CGEventGetLocation(event) if event else None
+        windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0) or []
+        return point, list(windows)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None, []
+
+
+def _mac_window_under_cursor():
+    """(pid, info) of the frontmost *real* window; desktop pid when none.
+
+    CGWindowListCopyWindowInfo puts full-screen transparent overlays (Dock,
+    wallpaper, Window Server) ahead of application windows. Picking the first
+    rectangle containing the pointer returned the Dock's pid, so the mac
+    receiver activated the Dock and injected Cmd+V into nowhere.
+    """
+    try:
+        from Quartz import (kCGWindowBounds, kCGWindowLayer,
+                           kCGWindowOwnerName, kCGWindowOwnerPID)
+        point, windows = _mac_cursor_windows()
+        if point is None:
+            return None, None
+        desktop_pid = None
+        for info in windows:
+            bounds = info.get(kCGWindowBounds) or {}
+            x, y = bounds.get('X', 0), bounds.get('Y', 0)
+            w, h = bounds.get('Width', 0), bounds.get('Height', 0)
+            if w <= 0 or h <= 0 or not (x <= point.x < x + w and y <= point.y < y + h):
+                continue
+            pid = int(info.get(kCGWindowOwnerPID) or 0) or None
+            owner = str(info.get(kCGWindowOwnerName) or '')
+            layer = int(info.get(kCGWindowLayer) or 0)
+            # Finder draws the desktop as a full-screen window far below layer 0.
+            if layer < -1000 and owner in _MAC_FINDER_OWNERS:
+                desktop_pid = pid
+                continue
+            if layer != 0 or owner in _MAC_OVERLAY_OWNERS:
+                continue
+            return pid, info
+        return desktop_pid, None
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None, None
+
+
+def _mac_desktop_folder():
+    try:
+        from Foundation import NSDesktopDirectory, NSFileManager, NSUserDomainMask
+        urls = NSFileManager.defaultManager().URLsForDirectory_inDomains_(
+            NSDesktopDirectory, NSUserDomainMask)
+        if urls and urls.count():
+            path = Path(str(urls[0].path()))
+            return path if path.is_dir() else None
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        pass
+    return None
+
+
+def _mac_finder_folder():
+    """Folder shown by the front Finder window; best effort (needs Automation)."""
+    try:
+        from AppKit import NSAppleScript
+        script = NSAppleScript.alloc().initWithSource_(
+            'tell application "Finder" to get POSIX path of (target of front window as alias)')
+        result, error = script.executeAndReturnError_(None)
+        if error or result is None:
+            return None
+        path = Path(str(result.stringValue()))
+        return path if path.is_dir() else None
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None
+
+
 def window_at_cursor():
     """Return a platform token for the top-level window under the pointer."""
     try:
@@ -34,20 +116,8 @@ def window_at_cursor():
                 return None
             return int(u.GetAncestor(hwnd, 2) or hwnd)  # GA_ROOT
         if sys.platform == 'darwin':
-            from Quartz import CGEventGetLocation, CGEventCreate, kCGWindowListOptionOnScreenOnly
-            from Quartz import CGWindowListCopyWindowInfo, kCGWindowBounds, kCGWindowOwnerPID
-            event = CGEventCreate(None)
-            point = CGEventGetLocation(event) if event else None
-            if point is None:
-                return None
-            windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0) or []
-            for info in windows:  # ordered front to back
-                bounds = info.get(kCGWindowBounds) or {}
-                x, y = bounds.get('X', 0), bounds.get('Y', 0)
-                w, h = bounds.get('Width', 0), bounds.get('Height', 0)
-                if x <= point.x < x + w and y <= point.y < y + h:
-                    return int(info.get(kCGWindowOwnerPID) or 0) or None
-            return None
+            pid, _ = _mac_window_under_cursor()
+            return pid
     except (AttributeError, OSError, ValueError, TypeError, ImportError):
         return None
     return None
@@ -209,17 +279,19 @@ def destination_at_cursor():
             if cls in ('CabinetWClass', 'ExploreWClass'):
                 return _shell_folder_for(token)
         elif sys.platform == 'darwin':
-            from AppKit import NSRunningApplication
-            from Foundation import NSFileManager, NSDesktopDirectory, NSUserDomainMask
-            pid = window_at_cursor()
+            from Quartz import kCGWindowOwnerName
+            pid, info = _mac_window_under_cursor()
             if not pid:
                 return None
-            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-            if app and (app.bundleIdentifier() or '') == 'com.apple.finder':
-                urls = NSFileManager.defaultManager().URLsForDirectory_inDomains_(
-                    NSDesktopDirectory, NSUserDomainMask)
-                if urls and urls.count():
-                    return Path(str(urls[0].path()))
+            if info is not None and str(info.get(kCGWindowOwnerName) or '') in _MAC_FINDER_OWNERS:
+                folder = _mac_finder_folder()
+                if folder is not None:
+                    return folder
+            # Win -> Mac used to fall through to a synthetic Cmd+V aimed at
+            # whatever window Quartz happened to report (often the Dock), so the
+            # transferred files just disappeared. Deliver straight into the
+            # desktop folder instead, mirroring the Windows receiver.
+            return _mac_desktop_folder()
     except (AttributeError, OSError, ValueError, TypeError, ImportError):
         return None
     return None

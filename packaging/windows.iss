@@ -1,5 +1,5 @@
 ﻿#define AppName "MouseShare"
-#define AppVersion "0.8.47"
+#define AppVersion "0.8.48"
 #define SourceDir "..\dist\MouseShare"
 
 [Setup]
@@ -50,7 +50,10 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 
 [Icons]
 Name: "{group}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare.ico"; IconIndex: 0
-Name: "{commondesktop}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare.ico"; IconIndex: 0; Tasks: desktopicon
+; An existing desktop shortcut is never touched by a Task-bound [Icons] entry
+; when the task is unchecked on an upgrade, so old builds kept showing the
+; padded macOS-style icon forever. Recreate it whenever one already exists.
+Name: "{commondesktop}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare.ico"; IconIndex: 0; Check: ShouldCreateDesktopIcon
 Name: "{group}\卸载 MouseShare"; Filename: "{uninstallexe}"
 
 [Run]
@@ -76,6 +79,30 @@ Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\MouseSharePaste
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\MouseSharePaste"; Flags: dontcreatekey uninsdeletekey
 
 [Code]
+procedure SHChangeNotify(wEventId: Longint; uFlags: Longint; dwItem1: Longint; dwItem2: Longint);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+function ShouldCreateDesktopIcon: Boolean;
+begin
+  Result := WizardIsTaskSelected('desktopicon') or
+            FileExists(ExpandConstant('{commondesktop}\MouseShare.lnk')) or
+            FileExists(ExpandConstant('{userdesktop}\MouseShare.lnk'));
+end;
+
+// Windows caches shortcut icons by path. A freshly written MouseShare.ico is
+// not enough if the shell still holds the old entry from the previous build.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  UserShortcut: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  UserShortcut := ExpandConstant('{userdesktop}\MouseShare.lnk');
+  if FileExists(UserShortcut) then
+    DeleteFile(UserShortcut);
+  SHChangeNotify($08000000, $0000, 0, 0);  // SHCNE_ASSOCCHANGED, SHCNF_IDLIST
+end;
+
 // Stop running instances before replacing files, so upgrading never hits
 // "DeleteFile failed; code 5" while the old build is still running.
 function PrepareToInstall(var NeedsRestart: Boolean): String;

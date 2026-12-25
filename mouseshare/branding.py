@@ -101,8 +101,8 @@ APP_ICON_FILE = Path(__file__).with_name('assets') / 'app-icon.png'
 # has 100 px of transparent padding on each side (content is 824/1024 = 80%).
 # Windows icons fill almost the whole canvas, so reusing that master directly
 # makes the taskbar, tray and desktop shortcut look one size smaller than every
-# other application. On Windows we render the *content* at 96% of the canvas.
-WINDOWS_ICON_FILL = 0.96
+# other application. On Windows we render the *content* across the whole canvas.
+WINDOWS_ICON_FILL = 1.0
 _CROPPED_MASTER = None
 
 

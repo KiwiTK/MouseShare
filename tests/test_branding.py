@@ -260,5 +260,5 @@ def test_windows_icon_fills_the_canvas_unlike_the_padded_macos_master(app):
     ml, mt, mr, mb = bbox(mac)
     wl, wt, wr, wb = bbox(win)
     assert mr - ml + 1 <= 105, 'macOS master must keep its grid margins'
-    assert wr - wl + 1 >= 118, f'Windows icon content too small: {wr - wl + 1}/128'
+    assert wr - wl + 1 >= 124, f'Windows icon content too small: {wr - wl + 1}/128'
     assert 0 <= wl <= 4 and 0 <= wt <= 4

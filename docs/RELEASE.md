@@ -1,3 +1,14 @@
+MouseShare v0.8.48 · Windows 桌面图标强制刷新、Win→Mac 粘贴直投桌面、跨屏拖拽 OLE 命中修复 / Refresh Windows desktop icons, land Win→Mac paste on the desktop, fix OLE drag arming
+
+- **Windows 桌面图标**：0.8.47 的 `.ico` 内容已占画布 96%，但升级安装时「创建桌面快捷方式」任务默认未勾选，`[Icons]` 不会重建**已存在**的旧快捷方式，Windows 便一直沿用旧的 80% 留白图标，加上 shell 图标缓存，看起来仍是「小一圈」。现在 Windows 图标主体铺满整个画布（100%）；安装器检测到已有桌面快捷方式时无条件重建它、清除当前用户桌面上的重复旧快捷方式，并在安装结束调用 `SHChangeNotify(SHCNE_ASSOCCHANGED)` 强制刷新图标缓存。
+- **Win→Mac 复制粘贴**：macOS 落点解析此前取 `CGWindowListCopyWindowInfo` 中第一个覆盖指针的窗口，实测几乎总是「程序坞」的全屏透明窗口（PID 73606），于是激活 Dock、注入 ⌘V 后文件消失。现在跳过 Dock/Window Server/壁纸等全屏覆盖层，取真正的前台窗口；落点解析总是返回文件夹（Finder 当前窗口文件夹，否则桌面目录），接收端**直接把文件复制过去**，与 Windows 侧一致，状态栏显示具体落点。
+- **跨屏拖拽**：Windows 原生 OLE 拖拽期间按键状态由系统接管，raw-input 后端常常报告「没有按键」，导致 14 px 边缘感应窗口根本不显示、拖拽从未被武装。现在同时用 Qt 的 `QApplication.mouseButtons()` 判断左键、感应带加宽到 20 px；交接停在 `pending`（对端握手稍慢）时松手也会投递，不再被静默取消。武装／跨屏／松手各阶段在状态栏给出提示，便于定位。
+- 验证：新增 macOS 落点过滤与直投、OLE 拖拽感应、pending 松手投递、Windows 图标填充率测试；全量 477 passed / 30 skipped，ruff 全绿。共享扬声器已由用户实测通过；共享麦克风仍按计划在扬声器稳定后再实现。
+
+**English** — The 0.8.47 `.ico` already filled 96% of the canvas, but on upgrades the unchecked "create desktop shortcut" task left the existing shortcut untouched, so Windows kept rendering the old 80% padded artwork from its icon cache. Windows artwork now fills 100% of the canvas; the installer rebuilds any existing desktop shortcut, removes the per-user duplicate and calls `SHChangeNotify(SHCNE_ASSOCCHANGED)` to flush the shell icon cache. Win→Mac paste: the mac receiver used the first Quartz window covering the pointer, which is almost always the Dock's full-screen transparent overlay, so it activated the Dock and pasted nowhere; full-screen system layers are now skipped and a folder destination (front Finder window, otherwise the Desktop) is always resolved, with files copied directly into it. Cross-screen drag: a native OLE drag owns the button state on Windows, so the raw-input backend reported no buttons and the 14 px edge sensors never appeared; Qt's `QApplication.mouseButtons()` is now consulted too, the strip is 20 px, and a release during a slow `pending` handshake still delivers. 477 passed / 30 skipped, ruff clean. Speaker sharing has been verified by the user; microphone sharing remains deferred.
+
+---
+
 MouseShare v0.8.47 · 粘贴必定落到鼠标位置、跨屏拖拽交接修复、Windows 图标放大、音频自检 / Paste always lands at the pointer, drag handoff fix, larger Windows icons, audio self-test
 
 - **复制粘贴落点（本次核心修复）**：此前文件先落到 `%LOCALAPPDATA%\MouseShare\paste-staging`，再靠「激活鼠标下窗口 + 注入 Ctrl+V」交给系统剪贴板；指针由另一台电脑驱动时前台窗口几乎不可能是鼠标落点（桌面/资源管理器会被 MouseShare 或其他窗口盖住），于是文件进了中转目录、2.5 秒后又被清理，看起来就是「文件出现又消失、桌面什么都没有」。现在 Windows 解析指针下的窗口：桌面（`Progman`/`WorkerW`）取当前用户的桌面目录（含 OneDrive 重定向），资源管理器窗口（`CabinetWClass`）通过 `IShellWindows`/`IWebBrowser2` 取其当前文件夹，然后**直接把文件复制过去**（同名自动 `（1）`，不覆盖），完全不依赖前台焦点、合成按键与剪贴板；落点不是文件夹时才回退到原来的原生粘贴。macOS 在指针位于 Finder 桌面时同样直接投递到桌面目录。

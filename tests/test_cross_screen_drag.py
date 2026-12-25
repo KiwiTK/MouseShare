@@ -159,3 +159,32 @@ def test_handoff_is_cancelled_when_peer_disconnects(rig):
     rig.peer.connected = False
     portal.refresh()
     assert not portal.active and portal.drag_paths is None
+
+
+def test_pending_handoff_delivers_on_release_once_peer_is_set(rig):
+    """A slow 'enter' handshake must not swallow the drop."""
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    window.engine.state, window.engine.session = 'pending', rig.peer
+    assert portal._crossed()
+    portal.refresh()
+    assert portal.active and not rig.offers
+    window.backend.buttons = set()
+    portal.refresh()
+    assert len(rig.offers) == 1 and not portal.active
+
+
+def test_ole_drag_arms_edge_sensors_without_raw_input_buttons(rig, monkeypatch):
+    """Windows OLE owns the button state during a native file drag."""
+    from PySide6.QtCore import QRect, Qt
+    import mouseshare.drop_overlay as overlay
+
+    monkeypatch.setattr(overlay.QApplication, 'mouseButtons',
+                        lambda: Qt.MouseButton.LeftButton)
+    monkeypatch.setattr(rig.portal, 'screen', lambda: SimpleNamespace(
+        geometry=lambda: QRect(0, 0, 1920, 1080),
+        virtualGeometry=lambda: QRect(0, 0, 1920, 1080)))
+    rig.window.backend.buttons = set()
+    rig.portal.cooldown = 0
+    rig.portal.refresh()
+    assert rig.portal.sensors and all(s.isVisible() for s in rig.portal.sensors)
