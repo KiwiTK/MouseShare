@@ -135,8 +135,8 @@ class SharePanel(QWidget):
                 and self.clip_generations.get(key) == self.window.clipboard_sync.sequence()):
             self.window.clipboard_sync.copy_files(event['paths'])
         pending = sum(e['status'] == 'offered' for e in self.events.values())
-        # 导航序号：2 = 剪贴板，3 = 屏幕布局。只改剪贴板页的角标文字。
-        self.window.nav_group.button(2).setText(tr('剪贴板 ({p0})', p0=pending) if pending else tr('剪贴板'))
+        # 导航序号：3 = 剪贴板，4 = 屏幕布局。只改剪贴板页的角标文字。
+        self.window.nav_group.button(3).setText(tr('剪贴板 ({p0})', p0=pending) if pending else tr('剪贴板'))
         if persist and status == 'offered' and (not previous or previous['status'] != 'offered'):
             self.window.tray.showMessage(tr('收到文件请求'), event['title'] + tr(' · 打开“文件与剪贴板”接收'))
         if persist and status == 'complete' and (not previous or previous['status'] != 'complete'):

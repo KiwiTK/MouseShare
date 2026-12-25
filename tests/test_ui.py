@@ -141,7 +141,7 @@ def test_sharing_preferences_apply_without_touching_pairing_and_form(window, app
     assert window.settings.get('auto_receive_files') is True
     assert window.settings.get('peers') == saved
     assert window.form_values() == window.saved_form
-    window.stack.setCurrentIndex(2)
+    window.stack.setCurrentIndex(3)
     window.resize(940, 720)
     window.show()
     app.processEvents()
@@ -181,7 +181,7 @@ def test_completed_transfer_leaves_no_history_and_no_manual_clear(window, app, t
 
 def test_progress_updates_keep_cancel_target_and_fit_minimum_window(window, app):
     panel = window.share_panel
-    window.stack.setCurrentIndex(2)
+    window.stack.setCurrentIndex(3)
     window.resize(940, 720)
     event = dict(type='transfer', job='busy', direction='send', title='long-name-' * 20,
                  status='transferring', detail='传输中', total=1000, done=1, paths=[], clipboard=False)
@@ -240,7 +240,7 @@ def test_dropped_screen_stays_where_overlapping_it_landed(window, app):
     assert (editor.nodes[remote]['x'], editor.nodes[remote]['y']) == (150, -30)
     assert editor.display_rects(remote)[0]['x'] == 150
     assert '重叠' in editor.feedback.text()
-    assert window.nav_group.button(3).text() == '屏幕布局'
+    assert window.nav_group.button(4).text() == '屏幕布局'
 
 
 def test_split_multi_monitor_screens_drag_independently(window, app):
