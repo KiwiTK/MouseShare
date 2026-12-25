@@ -50,14 +50,20 @@ def win_cursor_position():
     """Current OS cursor location on Windows, independent of raw input."""
     if sys.platform != 'win32':
         return None
+    import ctypes
+    from ctypes import wintypes
     try:
-        import ctypes
-        class POINT(ctypes.Structure):
-            _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
-        point = POINT()
-        if ctypes.windll.user32.GetCursorPos(ctypes.byref(point)):
+        # input/windows.py sets user32.GetCursorPos.argtypes to POINTER(wintypes.POINT)
+        # process-wide. A locally defined POINT class is a different ctypes type and
+        # raises ctypes.ArgumentError (expected LP_POINT instance).
+        get_cursor_pos = ctypes.windll.user32.GetCursorPos
+        get_cursor_pos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        get_cursor_pos.restype = wintypes.BOOL
+        point = wintypes.POINT()
+        if get_cursor_pos(ctypes.byref(point)):
             return float(point.x), float(point.y)
-    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+    except (AttributeError, OSError, ValueError, TypeError, ImportError,
+            ctypes.ArgumentError):
         return None
     return None
 

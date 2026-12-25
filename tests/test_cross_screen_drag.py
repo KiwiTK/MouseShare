@@ -530,3 +530,29 @@ def test_native_button_held_falls_back_to_drag_session_sources(monkeypatch):
         assert native_button_held()  # NSEvent sees the drag
         appkit.NSEvent.pressedMouseButtons = lambda: 0
         assert not native_button_held()
+
+
+def test_win_cursor_position_uses_wintypes_point_signature(monkeypatch):
+    """input/windows.py sets GetCursorPos.argtypes to POINTER(wintypes.POINT).
+
+    A locally defined POINT struct is a different ctypes type and makes Windows
+    raise ctypes.ArgumentError (expected LP_POINT instance).
+    """
+    import ctypes
+    import sys
+    import types
+    from ctypes import wintypes
+    from unittest.mock import patch
+
+    from mouseshare.drop_overlay import win_cursor_position
+
+    def fake_get_cursor_pos(ptr):
+        point = getattr(ptr, '_obj', None)
+        assert type(point) is wintypes.POINT
+        point.x, point.y = 123, 456
+        return 1
+
+    monkeypatch.setattr(ctypes, 'windll', types.SimpleNamespace(
+        user32=types.SimpleNamespace(GetCursorPos=fake_get_cursor_pos)), raising=False)
+    with patch.object(sys, 'platform', 'win32'):
+        assert win_cursor_position() == (123.0, 456.0)
