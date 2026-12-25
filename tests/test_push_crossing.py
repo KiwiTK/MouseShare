@@ -164,3 +164,14 @@ def test_button_up_without_a_cross_screen_drag_emits_nothing(tmp_path):
     engine.physical({'type': 'button', 'button': 1, 'down': True})
     engine.physical({'type': 'button', 'button': 1, 'down': False})
     assert events == []
+
+
+def test_armed_drag_logs_move_samples_for_diagnosis(tmp_path, monkeypatch):
+    engine, now = setup(tmp_path)
+    marker, target = tmp_path / '.edge-debug', tmp_path / 'edge-debug.log'
+    marker.write_text('', encoding='utf-8')
+    monkeypatch.setattr(engine, 'edge_paths', lambda: (marker, target))
+    engine.cross_drag = lambda: True
+    move(engine, now, WIDTH - 100, 500, 12, 0)
+    assert any('armed-move' in line and 'native=' in line
+               for line in target.read_text(encoding='utf-8').splitlines())

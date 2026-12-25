@@ -398,3 +398,38 @@ def test_native_drag_arm_requires_a_drag_board(rig, monkeypatch):
     monkeypatch.setattr('mouseshare.drop_overlay.mac_drag_board', lambda: None)
     assert not rig.portal.arm_from_native_drag([(B, 'right', None)])
     assert rig.portal.drag_paths is None
+
+
+def test_native_drag_arm_ignores_injected_button_while_receiving(rig, monkeypatch, tmp_path):
+    """A peer driving our mouse must not arm a stale NSDragPboard item."""
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    _fake_drag_board(monkeypatch, [str(source)], 33)
+    regions = [(rig.peer.peer_id, 'right', None)]
+    rig.window.engine.state = 'receiving'
+    assert not rig.portal.arm_from_native_drag(regions)
+    assert rig.portal.drag_paths is None
+    rig.window.engine.state = 'local'
+    assert rig.portal.arm_from_native_drag(regions)
+    assert rig.portal.drag_paths == [str(source)]
+
+
+def test_native_cursor_pump_feeds_moves_when_the_hid_tap_is_silent(rig, monkeypatch, tmp_path):
+    """Finder's drag session can starve the tap of mouse-dragged events."""
+    import time as clock
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    _fake_drag_board(monkeypatch, [str(source)], 41)
+    positions = iter([(1880.0, 500.0), (1910.0, 500.0)])
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_cursor_position', lambda: next(positions))
+    assert rig.portal.arm_from_native_drag([(rig.peer.peer_id, 'right', None)])
+    moves = []
+    monkeypatch.setattr(rig.window.engine, 'physical', moves.append, raising=False)
+    now = clock.monotonic()
+    rig.window.backend.last_local = now  # tap alive: pump must stay out of the way
+    rig.portal._pump_native_drag_cursor(now)
+    rig.window.backend.last_local = 0.0  # tap silent: pump takes over
+    rig.portal._pump_native_drag_cursor(now)
+    rig.portal._pump_native_drag_cursor(now)
+    assert len(moves) == 1
+    assert moves[0]['x'] == 1910.0 and moves[0]['dx'] == 30.0

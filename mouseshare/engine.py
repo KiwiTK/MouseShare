@@ -2,6 +2,7 @@
 import collections
 import json
 import os
+import sys
 import threading
 import time
 import uuid
@@ -35,6 +36,25 @@ def entry_point(edge, ratio, bounds, inset=8):
 
 def peer_id(session):
     return getattr(session, 'peer_id', '') if session else ''
+
+
+def native_button_held():
+    """Left button state straight from the HID source, without Qt's event loop.
+
+    A native Finder/Explorer drag is owned by the source application, so the
+    low-level hook may not report the button that the OS itself sees. Quartz on
+    macOS and GetAsyncKeyState on Windows are authoritative for the press.
+    """
+    try:
+        if sys.platform == 'darwin':
+            import Quartz as Q
+            return bool(Q.CGEventSourceButtonState(Q.kCGEventSourceStateHIDSystemState, 0))
+        if sys.platform == 'win32':
+            import ctypes
+            return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return False
+    return False
 
 
 # Bare modifier keys (both sides) plus Caps Lock. Holding one of these is how
@@ -90,6 +110,7 @@ class Engine:
         self.last_status = None
         self.activity_counter = 0
         self.edge_target = None
+        self._armed_logged = 0.0
         self.handoff_point = None
         self.last_screen = None
         self.last_tick = self.clock()
@@ -622,8 +643,15 @@ class Engine:
                               + (f" CAND={[(c[0][:8], c[1]) for c in candidates]}" if candidates else ""))
             target = candidates[0] if len(candidates) == 1 else None
             self.edge_target = target
-            drag_crossing = (bool(self.backend.buttons == {1}) and self.cross_drag is not None
-                             and bool(self.cross_drag()))
+            armed_drag = self.cross_drag is not None and bool(self.cross_drag())
+            native_held = native_button_held() if armed_drag else False
+            if armed_drag and self.edge_debug() and now - self._armed_logged > .4:
+                self._armed_logged = now
+                self.edge_log(f"armed-move state={self.state} pos=({x:.0f},{y:.0f}) "
+                              f"d=({dx},{dy}) buttons={sorted(self.backend.buttons)} "
+                              f"native={int(native_held)} cand={[(c[0][:8], c[1]) for c in candidates]}")
+            drag_crossing = (armed_drag and (self.backend.buttons == {1}
+                                             or (not self.backend.buttons and native_held)))
             if target and self.available and not self.backend.keys and (
                     not self.backend.buttons or drag_crossing):
                 key, side, source_ratio, target_ratio, target_point, source_point = target
