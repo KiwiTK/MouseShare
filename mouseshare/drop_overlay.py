@@ -255,6 +255,18 @@ class EdgePortal(QObject):
         return (engine.state == 'sending' and self.session is not None
                 and engine.session is self.session and self.session.connected)
 
+    def _in_handoff(self):
+        """A native file drag that has already started crossing to the peer.
+
+        The engine goes local -> pending -> sending, which changes both its
+        flow token and its eligible() answer. Those checks exist to cancel an
+        idle hover, not an in-flight handoff; applying them here used to delete
+        the drag paths the instant the pointer crossed, so nothing was ever
+        delivered on release.
+        """
+        return bool(self.active and self.drag_paths
+                    and self.window.engine.state in {'pending', 'sending'})
+
     def begin_drag(self, session, paths):
         """Arm a native drag; the handoff to the peer is the drop, not an edge hint."""
         if self.previewing or self.active or time.monotonic() < self.cooldown or not self.valid_session(session):
@@ -339,8 +351,12 @@ class EdgePortal(QObject):
         held = 1 in self.window.backend.buttons or 1 in getattr(self.window.backend, 'injected_buttons', set())
         # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
         # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
-        if self.active and self.drag_paths and not self.submitted and self._crossed():
-            if not held:
+        # 交接期间（pending/sending）跳过下面的 eligible/context 检查，否则
+        # 状态一变就会把 drag_paths 清掉，拖拽永远不投递。
+        if self._in_handoff():
+            if not self.session or not self.session.connected:
+                self.cancel()
+            elif self._crossed() and not held:
                 self.finish_local_drag()
                 self.deliver_cross_screen()
             return

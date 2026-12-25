@@ -1,12 +1,17 @@
 """Shared-audio tab: speaker sharing between computers (microphone later)."""
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QMessageBox, QVBoxLayout
 
 from .audio import ROLES, ROLE_LABELS, capability
 from .i18n import tr
 from .i18n_widgets import QCheckBox, QComboBox, QFrame, QPushButton, QWidget
 from .ui import card, text_label
+
+
+class _DiagnosticsBridge(QObject):
+    """Marshals the worker-thread probe result back to the GUI thread."""
+    done = Signal(object)
 
 
 class AudioPanel(QWidget):
@@ -43,6 +48,12 @@ class AudioPanel(QWidget):
         self.permission.clicked.connect(self.open_permission)
         self.permission.setVisible(False)
         body.addWidget(self.permission)
+        self.diagnose_button = QPushButton(tr('音频自检（约 3 秒，结果可复制给我）'))
+        self.diagnose_button.clicked.connect(self.run_diagnostics)
+        body.addWidget(self.diagnose_button)
+        self._diagnostics_running = False
+        self._diagnostics_bridge = _DiagnosticsBridge(self)
+        self._diagnostics_bridge.done.connect(self.show_diagnostics)
         body.addWidget(text_label(tr('网络中的电脑'), 'section'))
         self.peers = QVBoxLayout()
         self.peers.setSpacing(6)
@@ -79,6 +90,39 @@ class AudioPanel(QWidget):
 
     def open_permission(self):
         QDesktopServices.openUrl(QUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'))
+
+    def run_diagnostics(self):
+        """Check capture and playback locally, then show the report."""
+        if self._diagnostics_running:
+            return
+        import threading
+        from .audio_diag import diagnose
+        self._diagnostics_running = True
+        self.diagnose_button.setEnabled(False)
+        self.status.setText(tr('正在自检本机音频采集与播放，约 3 秒…'))
+
+        def work():
+            try:
+                result = diagnose(2.0)
+            except Exception as exc:  # noqa: BLE001 - diagnostics must never crash
+                result = dict(report=tr('自检失败：{p0}', p0=str(exc)))
+            self._diagnostics_bridge.done.emit(result)
+
+        threading.Thread(target=work, daemon=True, name='audio-diagnostics').start()
+
+    def show_diagnostics(self, result):
+        self._diagnostics_running = False
+        self.diagnose_button.setEnabled(True)
+        report = result.get('report', '')
+        try:
+            from .config import data_dir
+            (data_dir() / 'audio-diagnostics.txt').write_text(report, encoding='utf-8')
+        except OSError:
+            pass
+        QApplication.clipboard().setText(report)
+        QMessageBox.information(self, tr('音频自检结果'),
+                                report + '\n\n' + tr('结果已复制到剪贴板，并保存到配置目录 audio-diagnostics.txt'))
+        self.update_status()
 
     def refresh(self):
         peers = dict(self.window.settings.get('peers') or {})

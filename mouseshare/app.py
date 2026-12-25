@@ -1015,7 +1015,7 @@ def main():
     parser.add_argument('--paste-to', help='Receive offered files into this existing local folder')
     parser.add_argument('--config-dir', help='Override the per-user config directory (used by the pre-logon service spawn)')
     parser.add_argument('--diagnostics', action='store_true', help='Write local input health counts without key values')
-    parser.add_argument('--audio-probe', help='Capture system audio for 3 seconds and write a JSON report to this path')
+    parser.add_argument('--audio-probe', help='Probe audio capture and playback and write a JSON report to this path')
     args = parser.parse_args()
     if args.config_dir:
         # Must land before any Settings/Identity construction resolves data_dir().
@@ -1039,36 +1039,10 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     apply_theme(app)
     if args.audio_probe:
-        import json
-        import time as _time
-        from array import array
-        from pathlib import Path
-        from .audio_capture import (capture_supported, create_capture, helper_path,
-                                    screen_capture_allowed)
-        result = dict(platform=sys.platform, version=__version__, helper=helper_path(),
-                      supported=capture_supported(), allowed=screen_capture_allowed(),
-                      chunks=0, peak=0, errors=[])
-        capture = None
-        ok, _reason = result['supported']
-        if ok and (sys.platform != 'darwin' or result['allowed']):
-            def on_chunk(pcm):
-                result['chunks'] += 1
-                if result['chunks'] % 10 == 1:
-                    samples = array('h')
-                    samples.frombytes(pcm)
-                    if samples:
-                        result['peak'] = max(result['peak'], max(samples), -min(samples))
-            try:
-                capture = create_capture(on_chunk, lambda message: result['errors'].append(message))
-                capture.start()
-            except Exception as exc:
-                result['errors'].append(str(exc))
-        deadline = _time.monotonic() + 3.0
-        while capture is not None and _time.monotonic() < deadline and not result['errors']:
-            _time.sleep(0.05)
-        if capture is not None:
-            capture.stop()
-        Path(args.audio_probe).write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+        from .audio_diag import diagnose, write_report
+        result = diagnose(2.0)
+        print(result['report'], flush=True)
+        write_report(args.audio_probe, result)
         return 0
     if args.smoke_test:
         import tempfile

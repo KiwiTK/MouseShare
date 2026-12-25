@@ -8,6 +8,7 @@ baked as one inline single-colour alpha mask per tray size (see
 _kiwi_tray_art.py) because a status item needs a template image, not the logo.
 """
 import math
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -96,7 +97,50 @@ def _jump_trail(start, end, lift):
 APP_ICON_FILE = Path(__file__).with_name('assets') / 'app-icon.png'
 
 
-def icon_image(size=256, template=False):
+# macOS icons sit in a squircle grid and need generous clear margins; the master
+# has 100 px of transparent padding on each side (content is 824/1024 = 80%).
+# Windows icons fill almost the whole canvas, so reusing that master directly
+# makes the taskbar, tray and desktop shortcut look one size smaller than every
+# other application. On Windows we render the *content* at 96% of the canvas.
+WINDOWS_ICON_FILL = 0.96
+_CROPPED_MASTER = None
+
+
+def _content_rect(master):
+    """Bounding box of non-transparent pixels, computed once per master."""
+    global _CROPPED_MASTER
+    if _CROPPED_MASTER is not None:
+        return _CROPPED_MASTER
+    image = master.convertToFormat(QImage.Format.Format_ARGB32)
+    bits = image.constBits().cast('I')
+    width, height, stride = image.width(), image.height(), image.bytesPerLine() // 4
+    left, top, right, bottom = width, height, -1, -1
+    for y in range(height):
+        row = y * stride
+        for x in range(width):
+            if (bits[row + x] >> 24) & 0xFF:
+                left, right = min(left, x), max(right, x)
+                top, bottom = min(top, y), max(bottom, y)
+    _CROPPED_MASTER = QRectF(left, top, right - left + 1, bottom - top + 1) if right >= 0 else None
+    return _CROPPED_MASTER
+
+
+def _windows_icon(size, master):
+    rect = _content_rect(master)
+    image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    content = master.copy(rect.toRect()) if rect else master
+    side = max(1, round(size * WINDOWS_ICON_FILL))
+    scaled = content.scaled(side, side, Qt.AspectRatioMode.IgnoreAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation)
+    painter = QPainter(image)
+    painter.drawImage(QPointF((size - side) / 2, (size - side) / 2),
+                      scaled.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied))
+    painter.end()
+    return image
+
+
+def icon_image(size=256, template=False, *, platform=None):
     if template:
         return _template_image(size)
     # The shipped app/Dock/installer artwork is the finished design in
@@ -104,6 +148,8 @@ def icon_image(size=256, template=False):
     # The vector fallback below only covers installations without the asset.
     master = QImage(str(APP_ICON_FILE)) if APP_ICON_FILE.is_file() else QImage()
     if not master.isNull():
+        if (platform or sys.platform) == 'win32':
+            return _windows_icon(size, master)
         return master.scaled(size, size, Qt.AspectRatioMode.IgnoreAspectRatio,
                              Qt.TransformationMode.SmoothTransformation).convertToFormat(
                                  QImage.Format.Format_ARGB32_Premultiplied)

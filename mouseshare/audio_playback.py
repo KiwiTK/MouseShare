@@ -54,7 +54,10 @@ class SpeakerPlayback:
             import soundcard as sc
             speaker = sc.default_speaker()
             if speaker is None:
+                callback = self.on_error
                 self.error = tr('没有找到默认扬声器，无法播放共享声音')
+                if callback is not None:
+                    callback(self.error)
                 return
             frames = player_blocksize(self.rate)
             with speaker.player(samplerate=self.rate, channels=self.channels, blocksize=frames) as player:

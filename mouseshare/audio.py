@@ -249,8 +249,19 @@ class AudioShare(QObject):
                  and self._valid_header(header) and ok)
         if ok is False and self.enabled and self.local_role == 'output':
             self.playback_error = reason
+        # Tell the source exactly why it was refused; the source shows this in
+        # its status line, so a silent failure becomes a diagnosable one.
+        detail = ''
+        if not self.enabled:
+            detail = tr('扬声器端未开启共享音频')
+        elif self.local_role != 'output':
+            detail = tr('扬声器端未设为「扬声器端」角色')
+        elif not self._valid_header(header):
+            detail = tr('两端音频格式不兼容，请升级到同一版本')
+        elif not ok:
+            detail = reason
         try:
-            sock.sendall(frame(dict(type='accept', accepted=bool(valid))))
+            sock.sendall(frame(dict(type='accept', accepted=bool(valid), reason=detail)))
         except OSError:
             return
         if not valid:
@@ -319,7 +330,7 @@ class AudioShare(QObject):
                 names = '、'.join(getattr(s.session, 'peer_name', '') or tr('对方电脑') for s in active)
                 return tr('正在把本机系统声音发送到 {p0}', p0=names)
             targets = [key for key, value in self.peer_roles.items() if value == 'output']
-            refused = [s.detail for s in senders if s.state == 'refused' and s.detail]
+            refused = [s.detail for s in senders if s.state in {'refused', 'retry'} and s.detail]
             if refused:
                 return tr('无法发送到扬声器端：{p0}', p0=refused[0])
             if senders:
@@ -426,7 +437,7 @@ class AudioSender:
                                     channels=CHANNELS, bits=16, chunk=CHUNK_BYTES)))
             answer = recv_frame(sock)
             if answer.get('type') != 'accept' or answer.get('accepted') is not True:
-                self._set('refused', tr('对方未开启共享音频或不是扬声器端'))
+                self._set('refused', answer.get('reason') or tr('对方未开启共享音频或不是扬声器端'))
                 return
             self._set('streaming')
             while (not self._stop.is_set() and not channel.stopped.is_set()

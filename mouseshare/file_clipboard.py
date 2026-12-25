@@ -13,7 +13,7 @@ from .clipboard import wayland_session
 from .config import data_dir
 from .engine import peer_id, supports
 from .i18n import exception_text, tr
-from .paste_target import activate_window_at_cursor
+from .paste_target import activate_window_at_cursor, paste_files_at_cursor
 
 # 按需粘贴的文件先落在隐藏中转目录，粘贴后立即清理，避免污染可见接收目录，
 # 也避免下一次粘贴因同名文件残留被自动加上（1）。
@@ -242,6 +242,21 @@ class FileClipboard(QObject):
         def cleanup():
             self._cleanup_staged(force=True, ignore_clipboard=True)
             self._staged_sequence = None
+        # 系统粘贴键只送进前台窗口；指针由另一台电脑驱动时前台窗口往往不是
+        # 鼠标落点（桌面/资源管理器常被 MouseShare 或其他窗口盖住），此前就
+        # 会「文件进了 paste-staging 又消失，桌面上什么都没有」。能解析出
+        # 落点文件夹时直接把文件复制过去，完全绕开前台焦点与合成按键。
+        placed = None
+        try:
+            placed = paste_files_at_cursor(event['paths'])
+        except (OSError, ValueError):
+            placed = None
+        if placed is not None:
+            destination, copied = placed
+            self.sync.status(tr('文件已放到鼠标位置：{p0}（{p1} 项）',
+                               p0=str(destination), p1=len(copied)))
+            QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)
+            return
         if not self.unchanged(pending):
             self.sync.status(tr('文件已接收；窗口或操作已变化，可在目标窗口手动粘贴'))
             QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)

@@ -17,7 +17,7 @@ from mouseshare.audio_playback import (MAX_BUFFERED_CHUNKS, MAX_PLAYER_BLOCKSIZE
                                         SpeakerPlayback, player_blocksize)
 from mouseshare.audio_ui import AudioPanel
 from mouseshare.config import Settings
-from mouseshare.protocol import frame, valid_input
+from mouseshare.protocol import decode, frame, valid_input
 
 A, B = 'a' * 64, 'b' * 64
 
@@ -225,7 +225,7 @@ def test_receiver_accepts_and_plays_each_chunk(rig):
     channel = FakeChannel(pcm1 + pcm2)
     share.receive_stream(channel, dict(type='audio', version=1, rate=SAMPLE_RATE,
                                        channels=CHANNELS, bits=16, chunk=len(pcm1)))
-    assert channel.sock.sent[0] == frame(dict(type='accept', accepted=True))
+    assert decode(channel.sock.sent[0][4:]) == dict(type='accept', accepted=True, reason='')
     assert len(made) == 1 and made[0].rate == SAMPLE_RATE and made[0].channels == CHANNELS
     assert made[0].chunks == [pcm1, pcm2] and made[0].started and made[0].stopped
     assert share.incoming == {}
@@ -237,7 +237,8 @@ def test_receiver_rejects_unknown_role_or_bad_format(rig):
     channel = FakeChannel()
     share.receive_stream(channel, dict(type='audio', version=1, rate=SAMPLE_RATE,
                                        channels=CHANNELS, bits=16, chunk=CHUNK_BYTES))
-    assert channel.sock.sent[0] == frame(dict(type='accept', accepted=False))
+    answer = decode(channel.sock.sent[0][4:])
+    assert answer['accepted'] is False and answer['reason']
 
     share.set_enabled(True)
     share.set_local_role('output')
@@ -247,7 +248,8 @@ def test_receiver_rejects_unknown_role_or_bad_format(rig):
                 dict(type='audio', version=1, rate=SAMPLE_RATE, channels=CHANNELS, bits=16, chunk=7)]:
         channel = FakeChannel()
         share.receive_stream(channel, bad)
-        assert channel.sock.sent[0] == frame(dict(type='accept', accepted=False))
+        answer = decode(channel.sock.sent[0][4:])
+        assert answer['accepted'] is False and '格式' in answer['reason']
 
 
 def test_status_texts_cover_roles_and_streams(rig):
@@ -394,3 +396,29 @@ def test_playback_failure_replaces_playing_status(rig):
 def test_prepare_audio_thread_is_safe_on_any_platform():
     from mouseshare.audio_capture import prepare_audio_thread
     prepare_audio_thread()
+
+
+def test_sender_surfaces_receiver_refusal_reason(rig):
+    from mouseshare.protocol import frame as make_frame
+    share = rig.share
+    share.set_enabled(True)
+    share.set_local_role('input')
+    share.set_peer_role(B, 'output')
+    wait_for(lambda: B in share.senders)
+    sender = share.senders[B]
+    channel = FakeChannel(make_frame(dict(type='accept', accepted=False,
+                                          reason='扬声器端未开启共享音频')))
+    sender._work(channel)
+    assert sender.state == 'refused'
+    assert '扬声器端未开启共享音频' in share.status()
+
+
+def test_audio_diagnostics_report_covers_capture_and_playback(monkeypatch):
+    from mouseshare import audio_diag
+    monkeypatch.setattr(audio_diag, 'probe_capture', lambda duration=2.0: dict(
+        supported=True, reason='', allowed=True, helper='x', method='test', chunks=5, peak=900, errors=[]))
+    monkeypatch.setattr(audio_diag, 'probe_playback', lambda duration=0.6: dict(
+        supported=True, reason='', error='', chunks=8))
+    result = audio_diag.diagnose()
+    assert result['report'] and '采集结果' in result['report'] and '结论' in result['report']
+    assert audio_diag.tone_chunk(0)

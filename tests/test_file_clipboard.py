@@ -46,6 +46,8 @@ def hub(tmp_path, monkeypatch):
     window.clipboard_sync.sequence = lambda: sequence[0]
     window.clipboard_sync.timer.stop()
     monkeypatch.setattr(QApplication, 'activeWindow', staticmethod(lambda: None))
+    # Never touch the real desktop/folders from a unit test.
+    monkeypatch.setattr('mouseshare.file_clipboard.paste_files_at_cursor', lambda paths: None)
     control = FileClipboard(window)
     control.timer.stop()
     yield control, peer, calls, messages, sequence, focus, app
@@ -293,3 +295,66 @@ def test_activating_window_under_cursor_refreshes_focus_snapshot(hub, tmp_path, 
     QTest.qWait(140)
     app.processEvents()
     assert calls == ['paste'], '焦点快照必须跟随落点窗口刷新，否则粘贴会被 unchanged() 拦掉'
+
+
+def test_paste_lands_in_folder_under_cursor_without_native_shortcut(hub, tmp_path, monkeypatch):
+    """The reported bug: files landed in paste-staging then disappeared."""
+    from PySide6.QtTest import QTest
+    destination = tmp_path / 'Desktop'
+    destination.mkdir()
+    from mouseshare.paste_target import copy_into
+    monkeypatch.setattr('mouseshare.file_clipboard.paste_files_at_cursor',
+                        lambda paths: (destination, copy_into(paths, destination)))
+    control, peer, calls, messages, sequence, _, app = hub
+    offer(hub)
+    control.action('paste')
+    request = next(m for m in messages if m['type'] == 'file_request')
+    control.claim(peer.peer_id, request['offer'], request['request'])
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('payload')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(staged)]))
+    assert calls == [], '直接投递时不应再注入 Ctrl+V'
+    assert sequence[0] == 1, '直接投递时不应改写系统剪贴板'
+    assert (destination / 'demo.txt').read_text() == 'payload'
+    assert str(staged.resolve()) in control.staged
+    QTest.qWait(30)
+    app.processEvents()
+    assert staged.exists(), '清理定时器未到时不应提前删除'
+    monkeypatch.setattr('mouseshare.file_clipboard.PASTE_CLEANUP_MS', 0)
+    control._cleanup_staged(force=True, ignore_clipboard=True)
+    assert not staged.exists() and not control.staged
+
+
+def test_direct_delivery_falls_back_to_native_paste_when_no_folder(hub, tmp_path, monkeypatch):
+    from PySide6.QtTest import QTest
+    monkeypatch.setattr('mouseshare.file_clipboard.paste_files_at_cursor', lambda paths: None)
+    control, peer, calls, messages, _, _, app = hub
+    offer(hub)
+    control.action('paste')
+    request = next(m for m in messages if m['type'] == 'file_request')
+    control.claim(peer.peer_id, request['offer'], request['request'])
+    staged = staging_dir(tmp_path) / 'demo.txt'
+    staged.write_text('payload')
+    control.transfer(dict(request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                          direction='receive', status='complete', paths=[str(staged)]))
+    QTest.qWait(140)
+    app.processEvents()
+    assert calls == ['paste']
+
+
+def test_copy_into_avoids_overwriting_and_numbers_conflicts(tmp_path):
+    from mouseshare.paste_target import copy_into
+    destination = tmp_path / 'Desktop'
+    destination.mkdir()
+    (destination / 'demo.txt').write_text('existing')
+    source = tmp_path / 'demo.txt'
+    source.write_text('incoming')
+    folder = tmp_path / 'folder'
+    folder.mkdir()
+    (folder / 'inner.txt').write_text('inner')
+    copied = copy_into([str(source), str(folder)], destination)
+    assert (destination / 'demo.txt').read_text() == 'existing'
+    assert (destination / 'demo (1).txt').read_text() == 'incoming'
+    assert (destination / 'folder' / 'inner.txt').read_text() == 'inner'
+    assert len(copied) == 2

@@ -133,3 +133,29 @@ def test_receiver_ignores_other_control_messages(rig):
 ])
 def test_protocol_rejects_malformed_drop(message):
     assert not valid_input(message)
+
+
+def test_pending_handoff_does_not_cancel_the_drag(rig):
+    """Engine goes local -> pending -> sending; the old context check killed it."""
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    window.engine.state = 'pending'
+    window.engine.flow = 'f' * 32
+    portal.refresh()
+    assert portal.active and portal.drag_paths, 'pending 时不能把待投递的文件清掉'
+    assert not rig.offers
+    window.engine.state, window.engine.session = 'sending', rig.peer
+    portal.refresh()
+    assert portal.active and portal.drag_paths
+    window.backend.buttons = set()
+    portal.refresh()
+    assert len(rig.offers) == 1
+
+
+def test_handoff_is_cancelled_when_peer_disconnects(rig):
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    window.engine.state = 'pending'
+    rig.peer.connected = False
+    portal.refresh()
+    assert not portal.active and portal.drag_paths is None

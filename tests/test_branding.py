@@ -235,3 +235,23 @@ def test_colour_icon_is_rendered_from_the_shipped_blue_master(app):
             elif green > blue_channel:
                 teal += 1
     assert blue > 100 and teal == 0, f'expected the blue master, got blue={blue} teal={teal}'
+
+
+def test_windows_icon_fills_the_canvas_unlike_the_padded_macos_master(app):
+    """Windows taskbar/tray/shortcut icons looked one size too small."""
+    def bbox(image):
+        xs, ys = [], []
+        for y in range(image.height()):
+            for x in range(image.width()):
+                if (image.pixel(x, y) >> 24) & 0xFF > 8:
+                    xs.append(x)
+                    ys.append(y)
+        return min(xs), min(ys), max(xs), max(ys)
+
+    mac = branding.icon_image(128, platform='darwin')
+    win = branding.icon_image(128, platform='win32')
+    ml, mt, mr, mb = bbox(mac)
+    wl, wt, wr, wb = bbox(win)
+    assert mr - ml + 1 <= 105, 'macOS master must keep its grid margins'
+    assert wr - wl + 1 >= 118, f'Windows icon content too small: {wr - wl + 1}/128'
+    assert 0 <= wl <= 4 and 0 <= wt <= 4
