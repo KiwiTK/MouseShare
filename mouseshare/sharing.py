@@ -200,6 +200,7 @@ class SharingService:
         self.clip_seen = OrderedDict()
         self.authorize_request = lambda peer, offer, request: False
         self.audio_incoming = None
+        self.mic_incoming = None
         network.on_data = self.receive
 
     def enabled(self, kind):
@@ -410,6 +411,10 @@ class SharingService:
             if self.audio_incoming is None:
                 raise ProtocolError("Audio sharing unavailable")
             self.audio_incoming(channel, header)
+        elif header.get('type') == 'microphone':
+            if self.mic_incoming is None:
+                raise ProtocolError("Microphone sharing unavailable")
+            self.mic_incoming(channel, header)
         else:
             raise ProtocolError("Unknown sharing request")
 

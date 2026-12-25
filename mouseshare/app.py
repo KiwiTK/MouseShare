@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .audio import AudioShare
 from .audio_ui import AudioPanel
+from .mic_share import MicrophoneShare
 from .branding import app_icon, line_icon, tray_icon
 from .clipboard import ClipboardSync
 from .config import Settings
@@ -147,6 +148,7 @@ class MainWindow(QMainWindow):
         self.sharing = SharingService(self.network, settings, self.sharing_allowed, self.bridge.sharing.emit)
         self.bridge.sharing.connect(self.sharing_event)
         self.audio_share = AudioShare(self)
+        self.mic_share = MicrophoneShare(self)
         self.setWindowTitle(f"MouseShare · {__version__}")
         self.setWindowIcon(app_icon())
         self.resize(680, 520)
@@ -169,6 +171,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.refresh_peers)
         self.timer.timeout.connect(self.save_diagnostics)
         self.timer.timeout.connect(self.audio_share.tick)
+        self.timer.timeout.connect(self.mic_share.tick)
         self.timer.start(2000)
         if not demo:
             self.backend.start()
@@ -265,6 +268,7 @@ class MainWindow(QMainWindow):
                     or (event.get('message') or {}).get('type') == 'drag_end'):
                 self.edge_portal.handle_event(event)
         self.audio_share.handle_event(event)
+        self.mic_share.handle_event(event)
         if event['type'] == 'peer_connected':
             self.refresh_peers()
         elif event['type'] == 'screens_changed':
@@ -1002,6 +1006,7 @@ class MainWindow(QMainWindow):
         if self.file_clipboard:
             self.file_clipboard.stop()
         self.audio_share.stop()
+        self.mic_share.stop()
         self.sharing.stop()
         if self.clipboard_sync:
             self.clipboard_sync.stop()

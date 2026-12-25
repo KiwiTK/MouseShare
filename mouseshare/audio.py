@@ -40,6 +40,17 @@ def valid_role(value):
     return value in ROLES
 
 
+def valid_pcm_header(header):
+    """Common 16-bit PCM wire header for speaker and microphone streams."""
+    rate, channels, bits, chunk = (header.get('rate'), header.get('channels'),
+                                   header.get('bits'), header.get('chunk'))
+    return (header.get('version') == 1
+            and type(rate) is int and 8000 <= rate <= 192000
+            and channels in (1, 2) and bits == 16
+            and type(chunk) is int and 64 <= chunk <= MAX_AUDIO_CHUNK
+            and chunk % (channels * 2) == 0)
+
+
 def capability():
     """One-line description of how system sound is captured on this OS."""
     return capture_method()
@@ -65,6 +76,9 @@ class AudioShare(QObject):
         self.capture = None
         self.capture_error = ''
         self.playback_error = ''
+        self.stream_type = 'audio'
+        self.channels = CHANNELS
+        self.chunk_bytes = CHUNK_BYTES
         self.capture_factory = create_capture
         self.playback_factory = lambda rate, channels: SpeakerPlayback(rate, channels, self._playback_failed)
         sharing = getattr(window, 'sharing', None)
@@ -231,13 +245,7 @@ class AudioShare(QObject):
     # ---- receiver side (this computer is the speaker sink) -----------------
 
     def _valid_header(self, header):
-        rate, channels, bits, chunk = (header.get('rate'), header.get('channels'),
-                                       header.get('bits'), header.get('chunk'))
-        return (header.get('version') == 1
-                and type(rate) is int and 8000 <= rate <= 192000
-                and channels in (1, 2) and bits == 16
-                and type(chunk) is int and 64 <= chunk <= MAX_AUDIO_CHUNK
-                and chunk % (channels * 2) == 0)
+        return valid_pcm_header(header)
 
     def receive_stream(self, channel, header):
         """Data-lane thread: accept and play one PCM stream."""
@@ -429,12 +437,15 @@ class AudioSender:
             backoff = min(backoff * 2.0, 8.0)
 
     def _work(self, channel):
-        channel.kind = 'audio'
+        channel.kind = getattr(self.share, 'stream_type', 'audio')
         self._channel = channel
         sock = channel.sock
         try:
-            sock.sendall(frame(dict(type='audio', version=1, rate=SAMPLE_RATE,
-                                    channels=CHANNELS, bits=16, chunk=CHUNK_BYTES)))
+            sock.sendall(frame(dict(type=getattr(self.share, 'stream_type', 'audio'),
+                                    version=1, rate=SAMPLE_RATE,
+                                    channels=getattr(self.share, 'channels', CHANNELS),
+                                    bits=16,
+                                    chunk=getattr(self.share, 'chunk_bytes', CHUNK_BYTES))))
             answer = recv_frame(sock)
             if answer.get('type') != 'accept' or answer.get('accepted') is not True:
                 self._set('refused', answer.get('reason') or tr('对方未开启共享音频或不是扬声器端'))

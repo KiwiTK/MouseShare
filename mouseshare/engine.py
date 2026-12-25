@@ -856,7 +856,8 @@ class Engine:
             self.apply_layout(message['layout'], session)
             return
         if kind in {'file_offer', 'file_clear', 'file_request', 'file_error',
-                    'drag_enter', 'drag_drop', 'drag_release', 'drag_cancel', 'drag_end', 'audio_role'}:
+                    'drag_enter', 'drag_drop', 'drag_release', 'drag_cancel', 'drag_end',
+                    'audio_role', 'mic_role'}:
             self.auxiliary(dict(type='control_message', session=session, message=message))
             return
         if kind == 'enter':

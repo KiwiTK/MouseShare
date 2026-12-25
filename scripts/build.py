@@ -228,17 +228,22 @@ def main():
                         "LSUIElement": True,
                         "NSLocalNetworkUsageDescription": "Discover computers on your local network to share input and files.",
                         "NSInputMonitoringUsageDescription": "Read keyboard and mouse input to switch control between your paired computers.",
+                        "NSMicrophoneUsageDescription": "Access the microphone to share it with another paired computer.",
                         "NSHighResolutionCapable": True})
         info.write_bytes(plistlib.dumps(content))
         descriptions = {
             'en': ('Discover computers on your local network to share input and files.',
-                   'Read keyboard and mouse input to switch control between your paired computers.'),
-            'zh-Hans': ('自动发现局域网中的电脑，共享键鼠与文件。', '读取键鼠输入，在已配对的电脑之间切换控制。'),
+                   'Read keyboard and mouse input to switch control between your paired computers.',
+                   'Access the microphone to share it with another paired computer.'),
+            'zh-Hans': ('自动发现局域网中的电脑，共享键鼠与文件。', '读取键鼠输入，在已配对的电脑之间切换控制。',
+                        '访问麦克风，将本机麦克风共享给已配对的电脑。'),
         }
-        for locale, (network, monitoring) in descriptions.items():
+        for locale, (network, monitoring, microphone) in descriptions.items():
             localized = bundle / 'Contents/Resources' / (locale+'.lproj')
             localized.mkdir(parents=True, exist_ok=True)
-            values = {'NSLocalNetworkUsageDescription': network, 'NSInputMonitoringUsageDescription': monitoring}
+            values = {'NSLocalNetworkUsageDescription': network,
+                      'NSInputMonitoringUsageDescription': monitoring,
+                      'NSMicrophoneUsageDescription': microphone}
             strings = '\n'.join(f'{json.dumps(k)} = {json.dumps(v, ensure_ascii=False)};' for k, v in values.items())
             (localized / 'InfoPlist.strings').write_text(strings+'\n', encoding='utf-16')
         licenses(bundle / "Contents/Resources/licenses")

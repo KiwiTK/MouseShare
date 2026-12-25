@@ -47,12 +47,15 @@ class SpeakerPlayback:
         if self.thread.is_alive() and self.thread is not threading.current_thread():
             self.thread.join(timeout=1.5)
 
+    def _open_speaker(self, sc):
+        return sc.default_speaker()
+
     def _run(self):
         try:
             prepare_audio_thread()
             import numpy as np
             import soundcard as sc
-            speaker = sc.default_speaker()
+            speaker = self._open_speaker(sc)
             if speaker is None:
                 callback = self.on_error
                 self.error = tr('没有找到默认扬声器，无法播放共享声音')
