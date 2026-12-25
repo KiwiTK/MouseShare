@@ -201,8 +201,8 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self.stack = QStackedWidget()
         self.stack.setObjectName("pages")
-        for index, label in enumerate([tr('设备连接'), tr('共享键鼠'), tr('剪贴板'),
-                                       tr('屏幕布局'), tr('共享音频')]):
+        for index, label in enumerate([tr('设备连接'), tr('共享键鼠'), tr('共享音频'),
+                                       tr('剪贴板'), tr('屏幕布局')]):
             button = QPushButton(label)
             button.setObjectName("tab")
             button.setCheckable(True)
@@ -226,6 +226,10 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.stack, 1)
         self.build_home()
         self.build_settings()
+        layout, _ = self.make_page(tr('共享音频'), '')
+        self.audio_panel = AudioPanel(self)
+        layout.addWidget(self.audio_panel)
+        layout.addStretch()
         layout, _ = self.make_page(tr('剪贴板'), '')
         self.share_panel = SharePanel(self)
         layout.addWidget(self.share_panel)
@@ -235,10 +239,6 @@ class MainWindow(QMainWindow):
                                           lambda value: self.engine.command("layout", layout=value),
                                           self.backend.apply_arrangement)
         layout.addWidget(self.layout_editor)
-        layout.addStretch()
-        layout, _ = self.make_page(tr('共享音频'), '')
-        self.audio_panel = AudioPanel(self)
-        layout.addWidget(self.audio_panel)
         layout.addStretch()
         self.stack.currentChanged.connect(lambda i: self.nav_group.button(i).setChecked(True))
 
@@ -297,7 +297,7 @@ class MainWindow(QMainWindow):
             self.share_panel.status.setText(event['text'])
 
     def show_sharing(self):
-        self.stack.setCurrentIndex(2)
+        self.stack.setCurrentIndex(3)
         self.show_normal()
 
     def make_page(self, title, subtitle=None):
@@ -436,7 +436,7 @@ class MainWindow(QMainWindow):
         box, body = card(tr('屏幕位置'))
         arrange = QPushButton(tr('打开屏幕布局'))
         arrange.setObjectName("primary")
-        arrange.clicked.connect(lambda: self.stack.setCurrentIndex(3))
+        arrange.clicked.connect(lambda: self.stack.setCurrentIndex(4))
         body.addLayout(field_row(arrange, tr('拖动电脑设置错位、多方向与多台设备')))
         self.side = QComboBox()
         for label, value in [(tr('右侧 →'), "right"), (tr('左侧 ←'), "left"), (tr('上方 ↑'), "top"), (tr('下方 ↓'), "bottom")]:
