@@ -190,8 +190,15 @@ def test_fallback_size_still_renders_and_keeps_gaps(app, size):
 
 def test_colour_icon_is_not_the_wordmark(app):
     """The app/Dock/Windows/Linux icon stays the original colour vector, with
-    real colour (not a black mask) and its original inset."""
-    coloured = branding.icon_image(256, template=False)
+    real colour (not a black mask) and its original inset.
+
+    The inset is a property of the macOS grid master; on Windows the icon is
+    deliberately cropped to ~96% of the canvas so it does not look a size
+    smaller than neighbouring taskbar icons. Pin the platform here and let
+    test_windows_icon_fills_the_canvas_unlike_the_padded_macos_master cover
+    the Windows fill instead.
+    """
+    coloured = branding.icon_image(256, template=False, platform='darwin')
     minx, _, maxx, _ = _ink_bounds(coloured)
     assert (maxx - minx + 1) / coloured.width() < 0.88
     has_colour = any(
