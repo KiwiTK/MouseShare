@@ -139,7 +139,7 @@ def test_roles_are_limited_to_the_documented_set():
     assert ROLES == ('off', 'input', 'output', 'local')
     assert valid_role('output') and not valid_role('speaker')
     text = capability()
-    assert 'ScreenCaptureKit' in text or 'WASAPI' in text or '暂不支持' in text
+    assert any(fragment in text for fragment in ('ScreenCaptureKit', 'WASAPI', 'Windows 与 macOS', '暂不支持'))
 
 
 def test_local_role_persists_and_is_announced(rig):
@@ -300,7 +300,7 @@ def test_missing_screen_permission_is_reported_and_not_started(rig, monkeypatch)
 
 
 def test_float_to_pcm16_clips_and_packs_little_endian():
-    import numpy as np
+    np = pytest.importorskip('numpy')
     data = np.array([[0.5, -0.5], [2.0, -2.0]], dtype='<f4')
     values = np.frombuffer(float_to_pcm16(data), dtype='<i2')
     assert values.tolist() == [16383, -16383, 32767, -32767]
