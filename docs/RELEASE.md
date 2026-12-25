@@ -1,3 +1,15 @@
+MouseShare v0.8.40 · 中文安装向导、说明收进按钮与精简安装项 / Chinese installer, on-demand help and fewer setup options
+
+- Windows 安装向导改为**全简体中文**：内置官方 `ChineseSimplified.isl` 语言包并叠加编译器自带 `Default.isl` 作基底，单语言不弹语言选择页；窗口标题、许可协议页、按钮、快捷方式与卸载入口全部中文。
+- 安装选项由 3 项精简为 **1 项**（只留「创建桌面快捷方式」）；防火墙放行规则与锁屏跨屏服务改为**每台电脑默认安装**，不再需要勾选，`[UninstallRun]` 仍无条件清理。安装完成页说明同步改为中文。
+- 界面里成段的灰色说明文字全部收进标题行／工具栏的 `?` 小按钮：点击弹出中文「说明」对话框，说明文字保留在无障碍描述里，信息不丢；状态反馈、空状态引导等动态文字照常显示。
+- 两份安装说明去掉指向 Release 页面的链接；macOS arm64 构建从主构建矩阵拆成独立 job（`continue-on-error`），4 个可靠平台与 Release 不再被 arm64 runner 排队阻塞，arm 包后续补齐。
+- 全量 412 passed / 30 skipped、ruff 全绿；新增 6 个说明按钮回归测试与 2 个中文安装包回归测试。
+
+**English** — The Windows installer is now fully Simplified Chinese with a single optional task (desktop shortcut); firewall rules and the lock-screen service install by default on every machine and are still removed on uninstall. Long grey help paragraphs moved behind small `?` buttons that open a Chinese explanation dialog, while dynamic status text stays visible. Release links were removed from the install notes, and the macOS arm64 build was split into a non-blocking optional job so the other four platforms and the Release are no longer held up by arm64 runner queueing. 412 passed / 30 skipped.
+
+---
+
 MouseShare v0.8.39 · 修复三机剪贴板跨设备同步 / Fix clipboard sync across non-adjacent computers
 
 - 复现场景：2 为主、1/3 为副时，从 1 复制文字到 3 几乎不成功，必须 1→2、2→3 逐台中转；相邻两台基本正常。
