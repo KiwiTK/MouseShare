@@ -167,6 +167,7 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_peers)
         self.timer.timeout.connect(self.save_diagnostics)
+        self.timer.timeout.connect(self.audio_share.tick)
         self.timer.start(2000)
         if not demo:
             self.backend.start()
@@ -977,6 +978,7 @@ class MainWindow(QMainWindow):
         self.update_controller.cancel()
         if self.file_clipboard:
             self.file_clipboard.stop()
+        self.audio_share.stop()
         self.sharing.stop()
         if self.clipboard_sync:
             self.clipboard_sync.stop()
@@ -1031,6 +1033,12 @@ def main():
             assert backend.bounds()[2] > 0
             assert isinstance(backend.permissions(), bool)
         assert tr('共享设置') == '共享设置'
+        if sys.platform in ('darwin', 'win32'):
+            from .audio_capture import capture_supported, playback_supported
+            ok, reason = playback_supported()
+            assert ok, reason
+            ok, reason = capture_supported()
+            assert ok, reason
         print(f"MouseShare {__version__} smoke test OK ({platform.system()} {platform.machine()})")
         return 0
     if args.preview_drop or args.drop_smoke_test:

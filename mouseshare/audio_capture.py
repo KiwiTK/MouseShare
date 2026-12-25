@@ -22,27 +22,6 @@ class AudioCaptureError(Exception):
     pass
 
 
-def prepare_audio_thread():
-    """Initialise COM (multithreaded) for the calling worker thread on Windows.
-
-    `soundcard` calls CoInitializeEx once at import time, on whichever thread
-    imported it (usually the GUI thread). COM is per-thread, so the capture and
-    playback worker threads must initialise it themselves or WASAPI calls fail
-    with CO_E_NOTINITIALIZED. Safe to call repeatedly; S_OK / S_FALSE /
-    RPC_E_CHANGED_MODE are all fine.
-    """
-    if sys.platform != 'win32':
-        return
-    try:
-        import ctypes
-        ole32 = ctypes.windll.ole32
-        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-        ole32.CoInitializeEx.restype = ctypes.c_long
-        ole32.CoInitializeEx(None, 0x0)  # COINIT_MULTITHREADED
-    except Exception:
-        pass
-
-
 def helper_path():
     path = Path(__file__).parent / 'assets' / 'audiocap'
     return str(path) if path.is_file() else None
@@ -142,30 +121,16 @@ class CaptureBase:
         raise NotImplementedError
 
 
-def loopback_microphone(sc, speaker):
-    """Pick the WASAPI loopback microphone that belongs to `speaker`."""
-    name = str(getattr(speaker, 'name', '') or speaker)
-    try:
-        microphones = sc.all_microphones(include_loopback=True)
-    except Exception:
-        microphones = []
-    for microphone in microphones:
-        if getattr(microphone, 'isloopback', False) and getattr(microphone, 'name', None) == name:
-            return microphone
-    return sc.get_microphone(name, include_loopback=True)
-
-
 class WindowsLoopbackCapture(CaptureBase):
     """WASAPI loopback of the default speaker via soundcard."""
 
     def _run(self):
         try:
-            prepare_audio_thread()
             import soundcard as sc
             speaker = sc.default_speaker()
             if speaker is None:
                 raise AudioCaptureError(tr('没有找到默认扬声器，无法采集系统声音'))
-            microphone = loopback_microphone(sc, speaker)
+            microphone = sc.get_microphone(str(speaker.name), include_loopback=True)
             if microphone is None:
                 raise AudioCaptureError(tr('当前扬声器不支持回环采集，请更新声卡驱动'))
             with microphone.recorder(samplerate=SAMPLE_RATE, channels=CHANNELS) as recorder:
@@ -183,7 +148,7 @@ class MacScreenCapture(CaptureBase):
     def _error_text(self, code, detail):
         text = (detail or '').strip()
         if code == 2 or 'permission_denied' in text:
-            return tr('需要开启系统「屏幕录制」权限才能采集本机声音：请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，然后重新开启共享音频；若仍提示权限不足，请退出并重新打开 MouseShare')
+            return tr('需要开启系统「屏幕录制」权限才能采集本机声音：请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，然后重新开启共享音频')
         if code == 3 or 'no_display' in text:
             return tr('没有找到可用的显示器，无法通过 ScreenCaptureKit 采集系统声音')
         if 'stream_stopped' in text or 'start ' in text or 'shareable_content' in text or 'timeout' in text:

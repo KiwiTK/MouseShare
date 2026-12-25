@@ -1,9 +1,11 @@
-"""Shared-audio tab: assign an input / output / local role to each computer."""
+"""Shared-audio tab: speaker sharing between computers (microphone later)."""
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
 
 from .audio import ROLES, ROLE_LABELS, capability
 from .i18n import tr
-from .i18n_widgets import QCheckBox, QComboBox, QFrame, QWidget
+from .i18n_widgets import QCheckBox, QComboBox, QFrame, QPushButton, QWidget
 from .ui import card, text_label
 
 
@@ -18,9 +20,9 @@ class AudioPanel(QWidget):
         self.status = text_label('', 'hint', True)
         layout.addWidget(self.status)
         box, body = card(tr('共享音频'), help=[
-            tr('为网络中的每台电脑指定角色：输入端采集麦克风／系统声音，输出端播放其他电脑的声音，本机则保持声音不外发。'),
-            tr('角色会同步给对应电脑，任意一台电脑上修改都会生效。'),
-            tr('实时音频流需要系统级环回采集与虚拟声卡（Oink 亦依赖虚拟麦克风）；当前版本先完成选项卡与角色同步，接入后端后即可启用。'),
+            tr('共享扬声器：在一台电脑选择「扬声器源」，在另一台选择「扬声器端」，并在两台电脑都打开「开启共享音频」，源电脑正在播放的声音会实时送到扬声器端播放。'),
+            tr('角色会同步给对应电脑，任意一台电脑上修改都会生效；同一时间连接一个扬声器端。'),
+            tr('共享麦克风暂未提供，将在后续版本加入；当前只传输系统声音，不会采集麦克风。'),
         ])
         self.enabled = QCheckBox(tr('开启共享音频'))
         self.enabled.setChecked(window.settings.get('audio_sharing', False))
@@ -36,6 +38,11 @@ class AudioPanel(QWidget):
         self.local.currentIndexChanged.connect(self.change_local)
         row.addWidget(self.local, 1)
         body.addLayout(row)
+        self.permission = QPushButton(tr('打开「屏幕录制」权限设置'))
+        self.permission.setToolTip(tr('在「隐私与安全性 → 屏幕录制」勾选 MouseShare 后重新打开共享音频'))
+        self.permission.clicked.connect(self.open_permission)
+        self.permission.setVisible(False)
+        body.addWidget(self.permission)
         body.addWidget(text_label(tr('网络中的电脑'), 'section'))
         self.peers = QVBoxLayout()
         self.peers.setSpacing(6)
@@ -45,10 +52,16 @@ class AudioPanel(QWidget):
         layout.addWidget(box)
         layout.addStretch()
         self.update_status()
+        changed = getattr(window.audio_share, 'changed', None)
+        if changed is not None:
+            changed.connect(self.update_status)
+        self.timer = QTimer(self)
+        self.timer.setInterval(1000)
+        self.timer.timeout.connect(self.update_status)
+        self.timer.start()
 
     def toggle(self, value):
-        self.window.settings.set(audio_sharing=value)
-        self.window.audio_share.announce()
+        self.window.audio_share.set_enabled(value)
         self.update_status()
 
     def change_local(self):
@@ -64,9 +77,12 @@ class AudioPanel(QWidget):
             self.local.blockSignals(False)
         self.update_status()
 
+    def open_permission(self):
+        QDesktopServices.openUrl(QUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'))
+
     def refresh(self):
         peers = dict(self.window.settings.get('peers') or {})
-        sessions = getattr(self.window.network, 'sessions', {})
+        sessions = getattr(self.window.network, 'sessions', {}) if hasattr(self.window, 'network') else {}
         keys = list(dict.fromkeys([*peers, *sessions]))
         for key in list(self.rows):
             if key not in keys:
@@ -85,7 +101,7 @@ class AudioPanel(QWidget):
             combo.setAccessibleName(tr('{p0} 的音频角色', p0=name))
             for role in ROLES:
                 combo.addItem(ROLE_LABELS[role], role)
-            saved = (self.window.settings.get('audio_peer_roles', {}) or {}).get(key, 'off')
+            saved = self.window.audio_share.peer_role(key)
             combo.setCurrentIndex(max(0, combo.findData(saved)))
             combo.currentIndexChanged.connect(
                 lambda _i, k=key, c=combo: self.change_peer(k, c.currentData()))
@@ -99,5 +115,8 @@ class AudioPanel(QWidget):
         self.update_status()
 
     def update_status(self):
-        self.status.setText(self.window.audio_share.status())
-        self.local.setEnabled(self.enabled.isChecked())
+        share = getattr(self.window, 'audio_share', None)
+        if share is None:
+            return
+        self.status.setText(share.status())
+        self.permission.setVisible(bool(share.needs_screen_permission()))

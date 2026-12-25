@@ -6,22 +6,14 @@ chunk is dropped so latency stays low instead of drifting behind.
 import threading
 from collections import deque
 
-from .audio_capture import prepare_audio_thread
 from .i18n import tr
 
 MAX_BUFFERED_CHUNKS = 10  # about 200 ms of 20 ms chunks
-MAX_PLAYER_BLOCKSIZE = 512  # CoreAudio rejects larger blocks on macOS
-
-
-def player_blocksize(rate):
-    """20 ms blocks, clamped to the CoreAudio limit (14..512 frames)."""
-    return max(1, min(int(rate) // 50, MAX_PLAYER_BLOCKSIZE))
 
 
 class SpeakerPlayback:
-    def __init__(self, rate, channels, on_error=None):
+    def __init__(self, rate, channels):
         self.rate, self.channels = int(rate), int(channels)
-        self.on_error = on_error
         self.lock = threading.Lock()
         self.chunks = deque()
         self.stopped = threading.Event()
@@ -49,14 +41,13 @@ class SpeakerPlayback:
 
     def _run(self):
         try:
-            prepare_audio_thread()
             import numpy as np
             import soundcard as sc
             speaker = sc.default_speaker()
             if speaker is None:
                 self.error = tr('没有找到默认扬声器，无法播放共享声音')
                 return
-            frames = player_blocksize(self.rate)
+            frames = max(1, self.rate // 50)  # 20 ms blocks for low latency
             with speaker.player(samplerate=self.rate, channels=self.channels, blocksize=frames) as player:
                 while not self.stopped.is_set():
                     with self.lock:
@@ -73,10 +64,4 @@ class SpeakerPlayback:
                     player.play(samples)
         except Exception as exc:
             if not self.stopped.is_set():
-                self.error = str(exc) or tr('音频播放组件出错')
-                callback = self.on_error
-                if callback is not None:
-                    try:
-                        callback(self.error)
-                    except Exception:
-                        pass
+                self.error = str(exc)

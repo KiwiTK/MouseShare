@@ -1,3 +1,15 @@
+MouseShare v0.8.45 · 共享扬声器：把一台电脑的系统声音实时送到另一台电脑播放 / Shared speaker: stream one computer's system sound to another
+
+- 侧栏「共享音频」现在真正传输声音（此前只有角色控制面）：一台电脑把「本机角色」设为**扬声器源**，另一台设为**扬声器端**，两端都打开「开启共享音频」，源电脑正在播放的系统声音就会实时送到扬声器端播放。角色与开关通过既有控制连接同步，任意一端修改都会生效。
+- 采集方式：Windows 用 `soundcard` 的 WASAPI 回环采集默认扬声器，无需虚拟声卡；macOS 用打包的 ScreenCaptureKit 小工具（`assets/audiocap`，源码 `scripts/macos_audiocap.swift`）采集系统声音，首次使用需在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，页面会显示原因并提供跳转按钮。没有屏幕录制权限时不会启动采集并如实提示。
+- 传输与播放：48 kHz / 16-bit / 立体声 PCM，20 ms 一块，复用现有已认证的 TLS 数据通道（不新开端口）；接收端用有界缓冲（约 200 ms，溢出丢最旧块）播放，控制延迟。每次只连接一个扬声器端，重连自动重试，切换角色、关闭开关、暂停或断线即停。
+- 限制：**共享麦克风尚未实现**（按计划在扬声器装包实测通过后加入）；Linux 暂不提供共享扬声器；当前只采默认扬声器的系统声音，不采单应用音量。
+- 验证：新增/重写音频单测覆盖角色、开关门控、PCM 发送与接收播放、格式拒绝、权限缺失提示、缓冲策略与平台选择；全量 454 passed / 30 skipped，ruff 全绿。真实双机出声需在授权后的两台电脑上安装实测。
+
+**English** — The sidebar's Shared audio tab now moves actual sound (previously it was only role control). Set one computer to Speaker source and the other to Speaker sink, switch on Share audio on both, and the source's system sound plays on the sink in real time. Roles and the switch sync over the existing control connection and either side can change them. Windows captures the default speaker with `soundcard` WASAPI loopback (no virtual sound card); macOS uses a bundled ScreenCaptureKit helper (`assets/audiocap`, source `scripts/macos_audiocap.swift`) and needs Screen Recording permission, with the reason shown in the UI and a button to open the right settings pane. Audio is 48 kHz 16-bit stereo PCM in 20 ms chunks over the existing authenticated TLS data lane (no new ports), played through a bounded ~200 ms buffer that drops the oldest chunk when full. One sink at a time, automatic reconnect, stops on role change, switch off, pause or disconnect. **Microphone sharing is not implemented yet** (planned after the speaker build is installed and verified); Linux has no speaker sharing; only the default speaker's system mix is captured. 454 passed / 30 skipped, ruff clean; real two-machine sound still needs an installed test with permissions granted.
+
+---
+
 MouseShare v0.8.44 · 文件剪贴板按需粘贴：隐藏中转与粘贴后清理 / On-demand file paste: hidden staging and cleanup
 
 - 修复跨屏复制文件时，目标电脑**没按粘贴也会自动生成副本**：根因是「预先接收文件（≤64 MiB）」（`file_clipboard_prefetch`）开着，收到文件邀请就抢先拉取并落进可见接收目录。现在默认关闭预取，只有在本机真正按下粘贴（`Ctrl+V` / `⌘V` 或系统右键「粘贴」）时才按需拉取并粘贴到当前焦点窗口。
