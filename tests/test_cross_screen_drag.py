@@ -228,7 +228,14 @@ def test_drag_enter_announces_before_any_bytes_and_shows_preview(rig):
     assert not timers, 'the preview alone must not trigger a paste'
 
 
-def test_receiver_pastes_once_on_release_and_hides_preview(rig):
+def test_receiver_pastes_once_on_release_and_hides_preview(rig, monkeypatch):
+    # The destination snapshot is a platform API (Quartz / Win32). Mock it so
+    # this test checks that the release-time snapshot reaches the paste call
+    # instead of depending on the CI runner's OS (Linux has no drop-target API).
+    captured = []
+    snapshot = dict(platform='test', kind='folder', folder=None)
+    monkeypatch.setattr('mouseshare.cross_drop.capture_drop_target',
+                        lambda: captured.append(True) or snapshot)
     enter = dict(type='drag_enter', drop='d'*32, count=1, names=['photo.png'])
     release = dict(type='drag_release', drop='d'*32)
     drop = dict(type='drag_drop', drop='d'*32, count=1, names=['photo.png'])
@@ -239,7 +246,8 @@ def test_receiver_pastes_once_on_release_and_hides_preview(rig):
     for _, timer in timers:
         timer()
     assert rig.actions.count(('paste',)) == 1, 'release and drop are one logical drop'
-    assert rig.pastes[-1].get('drop') is not None, 'target is captured at release time'
+    assert captured == [True], 'the destination is captured once, at dispatch'
+    assert rig.pastes[-1].get('drop') == snapshot, 'target is captured at release time'
     assert not rig.receiver.preview.isVisible()
 
 
