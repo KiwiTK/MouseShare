@@ -1,3 +1,15 @@
+MouseShare v0.8.41 · 中文许可协议与手动更新修复 / Chinese license text and manual-update fixes
+
+- Windows 安装向导第一页的**许可协议正文中文化**：新增 `packaging/LICENSE-zh.txt`（MIT 许可证简体中文译本，UTF-8 BOM + CRLF），`LicenseFile` 指向它；英文原文以 `LICENSE.txt` 随软件安装，法律效力不丢。此前框架文案已由语言包翻译，但协议正文来自独立的英文 `LICENSE` 文件，语言包管不到。
+- 安装完成页说明改为 CRLF，避免 `InfoAfterFile` 在非 Unicode 环境下的排版问题。
+- **手动更新失败提示简化**：检查更新／下载失败时只显示「检查更新失败」／「下载失败」，不再把原始异常串拼进托盘菜单把菜单撑开；不弹窗、不自动重试，点击同一菜单项即为再次检查。
+- **修掉更新失败的根因**：PyInstaller 打包版缺少可信根证书（Python 的 `ssl` 不读 macOS 钥匙串），访问 `api.github.com` 会报 `CERTIFICATE_VERIFY_FAILED`。现加入 `certifi` 依赖，用其 CA bundle 构造默认 HTTPS opener，并以 `--collect-data certifi` 把 `cacert.pem` 打进包；「再点一次」是真能成功的。
+- 全量 417 passed / 30 skipped、ruff 全绿；新增中文协议与更新失败文案/证书相关回归测试。
+
+**English** — The installer's license page now shows a Simplified Chinese MIT translation (with the English original still shipped as `LICENSE.txt`), and the post-install notes use CRLF for Unicode Inno Setup. Manual update failures now show a short fixed message instead of dumping the raw exception into the tray menu; no pop-ups or auto-retries. The underlying `CERTIFICATE_VERIFY_FAILED` on packaged macOS builds is fixed by bundling `certifi`'s CA set as the default HTTPS opener. 417 passed / 30 skipped.
+
+---
+
 MouseShare v0.8.40 · 中文安装向导、说明收进按钮与精简安装项 / Chinese installer, on-demand help and fewer setup options
 
 - Windows 安装向导改为**全简体中文**：内置官方 `ChineseSimplified.isl` 语言包并叠加编译器自带 `Default.isl` 作基底，单语言不弹语言选择页；窗口标题、许可协议页、按钮、快捷方式与卸载入口全部中文。
