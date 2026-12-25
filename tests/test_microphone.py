@@ -446,6 +446,8 @@ def test_audio_panel_uninstall_runs_in_background_and_reports_result(rig, monkey
     panel = rig.panel
     monkeypatch.setattr(audio_ui, 'uninstall_supported', lambda platform=None: True)
     monkeypatch.setattr(audio_ui, 'has_receipt', lambda directory=None: True)
+    # package_for() is None on Linux CI; the panel baseline must match Windows.
+    monkeypatch.setattr(audio_ui, 'package_for', lambda platform=None: SimpleNamespace(name='VB-CABLE'))
     calls = []
 
     def fake_uninstall(**kwargs):
@@ -484,6 +486,7 @@ def test_audio_panel_uninstall_failure_shows_warning(rig, monkeypatch):
     panel = rig.panel
     monkeypatch.setattr(audio_ui, 'uninstall_supported', lambda platform=None: True)
     monkeypatch.setattr(audio_ui, 'has_receipt', lambda directory=None: True)
+    monkeypatch.setattr(audio_ui, 'package_for', lambda platform=None: SimpleNamespace(name='VB-CABLE'))
     warnings = []
     monkeypatch.setattr(audio_ui.QMessageBox, 'warning',
                         staticmethod(lambda *args, **kwargs: warnings.append(args)))
