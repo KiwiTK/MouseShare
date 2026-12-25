@@ -1,3 +1,16 @@
+MouseShare v0.8.37 · 纯手动更新 / manual-only update
+
+- 托盘新增「检查更新…」：只在主动点击时请求 GitHub Releases，程序启动、定时器、后台都不检查，也没有任何弹窗、气泡或红点提示。
+- 三步全由自己决定：点一次查询 → 菜单文字显示最新版本 → 再点一次才下载。下载完成后只打开文件所在文件夹（Downloads/MouseShare Updates），**不会自动运行安装程序**，何时安装由使用者自己决定。
+- 下载按当前系统与架构自动选包：Windows x64 优先 Setup、便携包次之；macOS arm64 / x86_64 选 dmg；Linux x64 / arm64 选 deb、tar.gz 次之。旧版对端不受影响，与共享协议无关。
+- 校验：下载前读取同一 Release 的 `SHA256SUMS.txt` 逐字节核对，缺失校验值或摘要不匹配即删除临时文件并中止；下载写入 `.part` 临时文件，校验通过后才原子改名为正式文件。
+- 下载中可在托盘点同一菜单项取消；状态只通过菜单文字呈现（检查中 / 下载百分比 / 完成 / 失败原因），不打断当前工作。
+- 新增 26 个测试覆盖版本解析、架构与包名映射、Release 过滤、校验和解析、哈希校验、下载落盘与清理、后台控制器只上报不安装；全量 401 passed / 30 skipped。
+
+**English** — Added a strictly manual update path. A single tray item checks GitHub Releases only when clicked; nothing checks on startup or in the background, and there are no popups or badges. The user clicks once to check, once to download, and the app only reveals the verified file in the file manager — it never launches an installer. Each package is verified against SHA256SUMS.txt before the temporary file is renamed into place.
+
+---
+
 MouseShare v0.8.36 · 修复陈旧锁导致开机假活（PID 复用）/ fix stale lock hanging startup on PID reuse
 
 - 修复开机后应用假活：进程显示在运行，但菜单栏图标不出现、双击打不开、键鼠共享失效。根因是单实例锁只记 PID，实例退出后该 PID 被系统复用给无关进程（实测 macOS 上 467 被 ctkahp 占用），新实例误判"已有实例"后死等一个永不到来的本地 socket，卡在启动阶段。
