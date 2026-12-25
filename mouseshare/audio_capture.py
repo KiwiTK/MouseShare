@@ -121,6 +121,19 @@ class CaptureBase:
         raise NotImplementedError
 
 
+def loopback_microphone(sc, speaker):
+    """Pick the WASAPI loopback microphone that belongs to `speaker`."""
+    name = str(getattr(speaker, 'name', '') or speaker)
+    try:
+        microphones = sc.all_microphones(include_loopback=True)
+    except Exception:
+        microphones = []
+    for microphone in microphones:
+        if getattr(microphone, 'isloopback', False) and getattr(microphone, 'name', None) == name:
+            return microphone
+    return sc.get_microphone(name, include_loopback=True)
+
+
 class WindowsLoopbackCapture(CaptureBase):
     """WASAPI loopback of the default speaker via soundcard."""
 
@@ -130,7 +143,7 @@ class WindowsLoopbackCapture(CaptureBase):
             speaker = sc.default_speaker()
             if speaker is None:
                 raise AudioCaptureError(tr('没有找到默认扬声器，无法采集系统声音'))
-            microphone = sc.get_microphone(str(speaker.name), include_loopback=True)
+            microphone = loopback_microphone(sc, speaker)
             if microphone is None:
                 raise AudioCaptureError(tr('当前扬声器不支持回环采集，请更新声卡驱动'))
             with microphone.recorder(samplerate=SAMPLE_RATE, channels=CHANNELS) as recorder:
