@@ -238,6 +238,10 @@ class EdgePortal(QObject):
         self.enter_generation = 0
         self.released_at = None
         self._handoff_notified = False
+        # One protocol-level drag identity, mirroring oink's DragKey/DndEnter.
+        self.drag_token = ''
+        self.drag_entered = False
+        self._crossed_at = 0.0
         self.cooldown = 0
         self.preview_deadline = 0
         self.timer = QTimer(self)
@@ -271,6 +275,41 @@ class EdgePortal(QObject):
         return bool(self.active and self.drag_paths
                     and self.window.engine.state in {'pending', 'sending'})
 
+    def handle_event(self, event):
+        """Explicit physical button-up forwarded by Engine.physical().
+
+        oink sends DndSourceButton with disposition Released instead of polling
+        a timer. QApplication.mouseButtons() is useless here: Windows OLE owns
+        the drag loop, so Qt never clears the left button until the drag ends,
+        which is exactly what kept the drop from ever being delivered.
+        """
+        if event.get('type') != 'drag_release':
+            return
+        if self._in_handoff() and not self.submitted:
+            self.finish_local_drag()
+            self.deliver_cross_screen()
+
+    def announce_drag(self):
+        """DndPreview/DndEnter: let the peer show the drag while it is in flight."""
+        if self.drag_entered or not self.session or not self.session.connected:
+            return
+        self.drag_entered = True
+        self._crossed_at = time.monotonic()
+        names = [Path(p).name for p in self.drag_paths[:12]]
+        try:
+            self.session.send(dict(type='drag_enter', drop=self.drag_token,
+                                   count=len(self.drag_paths), names=names))
+        except (OSError, ValueError):
+            pass
+
+    def cancel_drag(self):
+        if self.drag_entered and self.session and self.session.connected:
+            try:
+                self.session.send(dict(type='drag_cancel', drop=self.drag_token))
+            except (OSError, ValueError):
+                pass
+        self.drag_entered = False
+
     def begin_drag(self, session, paths):
         """Arm a native drag; the handoff to the peer is the drop, not an edge hint."""
         if self.previewing or self.active or time.monotonic() < self.cooldown or not self.valid_session(session):
@@ -278,6 +317,8 @@ class EdgePortal(QObject):
         self.active, self.session, self.submitted = True, session, False
         self.control_context = self.context()
         self.drag_paths, self.drag_peer = paths, session.peer_id
+        self.drag_token = uuid.uuid4().hex
+        self.drag_entered = False
         self.enter_generation += 1
         self.released_at = None
         self.hide_sensors()
@@ -308,15 +349,19 @@ class EdgePortal(QObject):
 
     def deliver_cross_screen(self):
         self.submitted = True
+        self.drag_entered = False
         paths, session = self.drag_paths, self.session
         names = [Path(p).name for p in paths[:12]]
         try:
             control = getattr(self.window, 'file_clipboard', None)
             if control and control.allowed():
-                # 复用按需粘贴链路：目标端收到 drag_drop 后取回文件并粘到鼠标落点，
-                # 中转文件随即清理，接收目录不留副本。
+                # Reuse the on-demand paste path, but publish the offer as the
+                # drag crosses (oink's Announced/Offered) so the receiver can
+                # request bytes the instant the button is released.
                 control.offer_files(paths)
-                session.send(dict(type='drag_drop', drop=uuid.uuid4().hex, count=len(paths), names=names))
+                session.send(dict(type='drag_release', drop=self.drag_token))
+                session.send(dict(type='drag_drop', drop=self.drag_token,
+                                   count=len(paths), names=names))
                 self.window.share_panel.status.setText(
                     tr('已拖到 {p0}，正在投放到鼠标位置', p0=session.peer_name))
             else:
@@ -359,9 +404,10 @@ class EdgePortal(QObject):
         # backend may report no buttons at all while the left button is held.
         # Qt still knows, so use it too or the edge sensors never appear and
         # the drag can never be armed in the first place.
-        held = (1 in self.window.backend.buttons
-                or 1 in getattr(self.window.backend, 'injected_buttons', set())
-                or bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton))
+        physical_held = (1 in self.window.backend.buttons
+                         or 1 in getattr(self.window.backend, 'injected_buttons', set()))
+        qt_held = bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton)
+        held = physical_held or qt_held
         # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
         # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
         # 交接期间（pending/sending）跳过下面的 eligible/context 检查，否则
@@ -369,10 +415,25 @@ class EdgePortal(QObject):
         if self._in_handoff():
             if not self.session or not self.session.connected:
                 self.cancel()
-            elif self._crossed() and not held:
-                self.finish_local_drag()
-                self.deliver_cross_screen()
-            elif not self._handoff_notified:
+                return
+            if self._crossed():
+                # The peer now owns the pointer: show its drag preview, exactly
+                # like oink's DndPreview on the target display.
+                self.announce_drag()
+                # Release detection is event-driven (Engine.physical -> auxiliary
+                # -> handle_event). Qt's button state is deliberately ignored
+                # here: an OLE drag keeps it pressed until the native loop ends.
+                if not physical_held:
+                    # Fallback for a hook that reports the release only as an
+                    # empty button set. Engine.physical() needs {1} to permit
+                    # the crossing at all, so an empty set here is a release,
+                    # never a stale sample taken just as we crossed.
+                    # Qt's button state is deliberately ignored: an OLE drag
+                    # keeps it pressed until the native loop ends.
+                    self.finish_local_drag()
+                    self.deliver_cross_screen()
+                    return
+            if not self._handoff_notified:
                 self._handoff_notified = True
                 status = getattr(getattr(self.window, 'share_panel', None), 'status', None)
                 if status is not None:
@@ -512,10 +573,13 @@ class EdgePortal(QObject):
         return False
 
     def cancel(self):
+        self.cancel_drag()
         self.enter_generation += 1
         self.active = self.previewing = self.submitted = False
         self.session, self.released_at = None, None
         self.drag_paths, self.drag_peer = None, ''
+        self.drag_token = ''
+        self._crossed_at = 0.0
         self.control_context = None
         self._handoff_notified = False
         self.cooldown = time.monotonic()+.3

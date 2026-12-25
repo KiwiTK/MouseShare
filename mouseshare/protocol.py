@@ -96,11 +96,20 @@ def valid_input(message):
         return token('offer') and token('request')
     if kind == 'file_error':
         return token('request') and isinstance(message.get('message'), str) and len(message['message']) <= 160
+    if kind == 'drag_enter':
+        # oink-style Announced/Offered: the receiver shows a drag preview as
+        # soon as the pointer crosses, long before any bytes are requested.
+        names = message.get('names')
+        return (token('drop') and type(message.get('count')) is int and 1 <= message['count'] <= 4096
+                and isinstance(names, list) and 1 <= len(names) <= 12
+                and all(isinstance(n, str) and 1 <= len(n) <= 255 and not any(ord(c)<32 for c in n) for n in names))
     if kind == 'drag_drop':
         names = message.get('names')
         return (token('drop') and type(message.get('count')) is int and 1 <= message['count'] <= 4096
                 and isinstance(names, list) and 1 <= len(names) <= 12
                 and all(isinstance(n, str) and 1 <= len(n) <= 255 and not any(ord(c)<32 for c in n) for n in names))
+    if kind in {'drag_release', 'drag_cancel'}:
+        return token('drop')
     if kind == 'audio_role':
         return (message.get('role') in {'off', 'input', 'output', 'local'} and token('target', 64)
                 and ('enabled' not in message or type(message.get('enabled')) is bool))

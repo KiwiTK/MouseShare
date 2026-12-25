@@ -552,6 +552,15 @@ class Engine:
             return
         if self.state in {'sending', 'pending'}:
             message = {k: v for k, v in event.items() if k not in {'x', 'y'} and not k.startswith('_')}
+            # oink's DndSourceButton: a physical left-button release is an
+            # explicit protocol event, not something the GUI guesses from a
+            # 40 ms timer. During a Windows OLE drag Qt keeps reporting the
+            # left button as held forever (the drag loop owns the mouse), so
+            # QApplication.mouseButtons() can never detect the release. The
+            # low-level hook still sees it and forwards it here.
+            if (kind == 'button' and event.get('button') == 1 and event.get('down') is False
+                    and self.cross_drag is not None and bool(self.cross_drag())):
+                self.auxiliary(dict(type='drag_release'))
             if kind in {'move', 'scroll'}:
                 limit = 8192 if kind == 'move' else 100
                 for axis in ('dx', 'dy'):
@@ -791,7 +800,8 @@ class Engine:
         if kind == 'layout':
             self.apply_layout(message['layout'], session)
             return
-        if kind in {'file_offer', 'file_clear', 'file_request', 'file_error', 'drag_drop', 'audio_role'}:
+        if kind in {'file_offer', 'file_clear', 'file_request', 'file_error',
+                    'drag_enter', 'drag_drop', 'drag_release', 'drag_cancel', 'audio_role'}:
             self.auxiliary(dict(type='control_message', session=session, message=message))
             return
         if kind == 'enter':

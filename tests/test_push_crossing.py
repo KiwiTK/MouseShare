@@ -142,3 +142,25 @@ def test_held_left_button_blocks_crossing_until_a_file_drag_arms_it(tmp_path):
     engine2.backend.buttons = {1, 2}
     move(engine2, now2, WIDTH - 1, 500, 8, 0)
     assert engine2.state == 'local', '多键同时按下时仍不跨屏'
+
+
+def test_physical_button_up_emits_explicit_drag_release(tmp_path):
+    """oink's DndSourceButton: a real release is an event, not a timer guess."""
+    events = []
+    engine, _ = setup(tmp_path)
+    engine.auxiliary = events.append
+    engine.cross_drag = lambda: True
+    engine.state = 'sending'
+    engine.physical({'type': 'button', 'button': 1, 'down': False})
+    assert events == [{'type': 'drag_release'}]
+
+
+def test_button_up_without_a_cross_screen_drag_emits_nothing(tmp_path):
+    events = []
+    engine, _ = setup(tmp_path)
+    engine.auxiliary = events.append
+    engine.cross_drag = lambda: False
+    engine.state = 'sending'
+    engine.physical({'type': 'button', 'button': 1, 'down': True})
+    engine.physical({'type': 'button', 'button': 1, 'down': False})
+    assert events == []

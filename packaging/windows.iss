@@ -1,5 +1,5 @@
 ﻿#define AppName "MouseShare"
-#define AppVersion "0.8.48"
+#define AppVersion "0.8.49"
 #define SourceDir "..\dist\MouseShare"
 
 [Setup]
@@ -49,11 +49,11 @@ Source: "..\docs\INSTALL-Windows.txt"; DestDir: "{app}"; DestName: "INSTALL.txt"
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare.ico"; IconIndex: 0
+Name: "{group}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare-{#AppVersion}.ico"; IconIndex: 0
 ; An existing desktop shortcut is never touched by a Task-bound [Icons] entry
 ; when the task is unchecked on an upgrade, so old builds kept showing the
 ; padded macOS-style icon forever. Recreate it whenever one already exists.
-Name: "{commondesktop}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare.ico"; IconIndex: 0; Check: ShouldCreateDesktopIcon
+Name: "{commondesktop}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare-{#AppVersion}.ico"; IconIndex: 0; Check: ShouldCreateDesktopIcon
 Name: "{group}\卸载 MouseShare"; Filename: "{uninstallexe}"
 
 [Run]
@@ -89,18 +89,29 @@ begin
             FileExists(ExpandConstant('{userdesktop}\MouseShare.lnk'));
 end;
 
-// Windows caches shortcut icons by path. A freshly written MouseShare.ico is
-// not enough if the shell still holds the old entry from the previous build.
+// Windows caches shortcut icons by (exe, icon path, index). A freshly written
+// MouseShare.ico under the same path is NOT enough: the shell keeps serving the
+// old cached artwork forever on some machines (one fresh install shows the new
+// icon, an upgraded machine keeps the small padded one). [Icons] therefore
+// points at a versioned .ico so every upgrade is a cache miss. Also drop a
+// shortcut left on the user's own desktop and ask the shell to flush.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  UserShortcut: String;
+  UserShortcut, IconCache: String;
 begin
+  if CurStep = ssInstall then
+  begin
+    IconCache := ExpandConstant('{localappdata}\IconCache.db');
+    if FileExists(IconCache) then
+      DeleteFile(IconCache);  // best effort; Explorer may still hold it open
+  end;
   if CurStep <> ssPostInstall then
     Exit;
   UserShortcut := ExpandConstant('{userdesktop}\MouseShare.lnk');
   if FileExists(UserShortcut) then
     DeleteFile(UserShortcut);
   SHChangeNotify($08000000, $0000, 0, 0);  // SHCNE_ASSOCCHANGED, SHCNF_IDLIST
+  SHChangeNotify($00001000, $0000, 0, 0);  // SHCNE_UPDATEDIR, force a repaint
 end;
 
 // Stop running instances before replacing files, so upgrading never hits

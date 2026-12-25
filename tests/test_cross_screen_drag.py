@@ -188,3 +188,73 @@ def test_ole_drag_arms_edge_sensors_without_raw_input_buttons(rig, monkeypatch):
     rig.portal.cooldown = 0
     rig.portal.refresh()
     assert rig.portal.sensors and all(s.isVisible() for s in rig.portal.sensors)
+
+
+def test_explicit_drag_release_event_delivers_without_a_timer(rig):
+    """Engine forwards the physical button-up; Qt's OLE button state is stuck."""
+    from PySide6.QtCore import Qt
+    import mouseshare.drop_overlay as overlay
+
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    window.engine.state, window.engine.session = 'sending', rig.peer
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        monkeypatch.setattr(overlay.QApplication, 'mouseButtons',
+                            lambda: Qt.MouseButton.LeftButton)
+        # Qt still claims the button is held: only the explicit event fires.
+        portal.refresh()
+        assert not rig.offers
+        portal.handle_event(dict(type='drag_release'))
+        assert len(rig.offers) == 1 and not portal.active
+        assert [m['type'] for m in rig.messages].count('drag_release') == 1
+        assert [m['type'] for m in rig.messages].count('drag_drop') == 1
+    finally:
+        monkeypatch.undo()
+
+
+def test_drag_enter_announces_before_any_bytes_and_shows_preview(rig):
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png', '/tmp/notes.txt'])
+    window.engine.state, window.engine.session = 'sending', rig.peer
+    portal.refresh()
+    enter = next(m for m in rig.messages if m['type'] == 'drag_enter')
+    assert enter['count'] == 2 and enter['names'] == ['photo.png', 'notes.txt']
+    assert valid_input(enter)
+    assert not rig.offers, 'bytes are requested only after the release'
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=enter))
+    assert rig.receiver.preview.isVisible(), 'the peer keeps showing the drag'
+    timers = [a for a in rig.actions if a and a[0] == 'timer']
+    assert not timers, 'the preview alone must not trigger a paste'
+
+
+def test_receiver_pastes_once_on_release_and_hides_preview(rig):
+    enter = dict(type='drag_enter', drop='d'*32, count=1, names=['photo.png'])
+    release = dict(type='drag_release', drop='d'*32)
+    drop = dict(type='drag_drop', drop='d'*32, count=1, names=['photo.png'])
+    for message in (enter, release, drop):
+        rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=message))
+    timers = [a for a in rig.actions if a and a[0] == 'timer']
+    assert len(timers) == 1, 'release and drop are one logical drop'
+    timers[0][1]()
+    assert ('paste',) in rig.actions
+    assert not rig.receiver.preview.isVisible()
+
+
+def test_drag_cancel_hides_preview_without_pasting(rig):
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer,
+                                   message=dict(type='drag_enter', drop='d'*32,
+                                               count=1, names=['photo.png'])))
+    assert rig.receiver.preview.isVisible()
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer,
+                                   message=dict(type='drag_cancel', drop='d'*32)))
+    assert not rig.receiver.preview.isVisible() and not rig.actions
+
+
+@pytest.mark.parametrize('message', [
+    dict(type='drag_release', drop='nope'),
+    dict(type='drag_cancel', drop='d'*31),
+    dict(type='drag_enter', drop='d'*32, count=1, names=['x', 3]),
+])
+def test_protocol_validates_new_drag_frames(message):
+    assert not valid_input(message)

@@ -1,3 +1,13 @@
+MouseShare v0.8.49 · 按 oink 重构跨屏拖拽（预览 + 显式松手 + 落点投递）、Windows 图标缓存彻底失效 / oink-style cross-screen drag with a live preview and explicit release, versioned Windows icons
+
+- **跨屏拖拽（本次核心）**：0.8.48 用 `QApplication.mouseButtons()` 修好了感应带，但 Windows OLE 拖拽期间 Qt 一直报告左键按下，40 ms 定时器因此永远等不到「松手」，状态栏停在「已进入 XXX，松手即投递」，本机拖拽样式也不消失。参照 oink 的 `DndPreview` / `DndSourceButton` / `PrepareDrop` 设计重写为协议级状态机：指针跨屏时源端发 `drag_enter`，**对端立刻显示跟随光标的半透明拖拽预览卡片**（鼠标穿透，不影响落点）；物理左键释放由 `Engine.physical()` 经 `auxiliary` 发出显式 `drag_release` 事件，源端再发 `drag_release` + `drag_drop` 控制帧并按需提供文件；对端收到后取回字节并粘贴/直投到当时鼠标位置。取消时发 `drag_cancel` 收起预览。源端在投递时注入合成 mouse-up 结束本地 OLE 拖拽，回到原屏不再残留拖拽样式。
+- **Windows 桌面图标**：相同的安装包在另一台 Win 上正常、只有升级过的机器仍「小一圈」，根因是 Windows 按 `(exe, 图标路径, 索引)` 缓存快捷方式图标，而 `MouseShare.ico` 路径每版不变，shell 一直返回旧缓存。现在安装目录附带版本化的 `MouseShare-0.8.49.ico`，`[Icons]` 全部指向它，每次升级必然 cache miss；安装器额外尝试清理 `%LOCALAPPDATA%\IconCache.db`、删除当前用户桌面的重复旧快捷方式，并在安装结束刷新 shell。**这台机器需要重新运行一次 Setup 覆盖安装**。
+- 验证：新增跨屏预览、显式松手事件、取消预览、协议帧校验、engine 物理释放等测试；全量 486 passed / 30 skipped，ruff 全绿。复制粘贴（双向）与共享扬声器均已实测通过；共享麦克风仍按计划在扬声器稳定后再实现。
+
+**English** — Cross-screen drag: 0.8.48 consulted `QApplication.mouseButtons()` to arm the edge sensors, but Windows OLE owns the drag loop so Qt never clears the left button — the 40 ms timer could never see a release and the drag stayed stuck. Rebuilt as a protocol-level state machine following oink's DndPreview / DndSourceButton / PrepareDrop: `drag_enter` on crossing makes the peer show an input-transparent ghost card that follows the injected cursor; a physical button-up becomes an explicit `drag_release` event from `Engine.physical()`, then `drag_release`/`drag_drop` frames plus an on-demand file offer; the peer fetches bytes and pastes at the pointer. `drag_cancel` dismisses the preview and a synthetic mouse-up ends the source OLE drag. Windows icons: shortcuts are cached by icon path, so the unchanged `MouseShare.ico` kept serving old artwork on upgraded machines; a versioned `.ico` is now shipped and referenced by `[Icons]`, with a best-effort icon-cache cleanup — reinstall the Setup on the affected machine. 486 passed / 30 skipped, ruff clean. Clipboard paste in both directions and speaker sharing are verified; microphone sharing stays deferred.
+
+---
+
 MouseShare v0.8.48 · Windows 桌面图标强制刷新、Win→Mac 粘贴直投桌面、跨屏拖拽 OLE 命中修复 / Refresh Windows desktop icons, land Win→Mac paste on the desktop, fix OLE drag arming
 
 - **Windows 桌面图标**：0.8.47 的 `.ico` 内容已占画布 96%，但升级安装时「创建桌面快捷方式」任务默认未勾选，`[Icons]` 不会重建**已存在**的旧快捷方式，Windows 便一直沿用旧的 80% 留白图标，加上 shell 图标缓存，看起来仍是「小一圈」。现在 Windows 图标主体铺满整个画布（100%）；安装器检测到已有桌面快捷方式时无条件重建它、清除当前用户桌面上的重复旧快捷方式，并在安装结束调用 `SHChangeNotify(SHCNE_ASSOCCHANGED)` 强制刷新图标缓存。
