@@ -3,16 +3,16 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
-from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QProxyStyle,
-                               QStyle, QVBoxLayout)
+from PySide6.QtWidgets import QHBoxLayout, QProxyStyle, QStyle, QVBoxLayout
 
 from .branding import line_icon, pointer
-from .i18n import render, tr
+from .i18n import tr
 from .i18n_widgets import QFrame, QLabel, QPushButton, QWidget
 
 # Compact, flat palette shared by the style sheet and custom painting.
 # Deep teal keeps the brand but drops the soft gradient look of earlier builds.
 BG = "#f7f8f9"
+SIDEBAR = "#f2f4f5"
 SURFACE = "#ffffff"
 LINE = "#e3e7ea"
 LINE_STRONG = "#cbd3d7"
@@ -42,19 +42,19 @@ STYLE = """
 QWidget { color: @INK@; font-size: 13px; }
 QMainWindow, QDialog { background: @BG@; }
 QWidget#shell, QWidget#page { background: @BG@; }
-QFrame#tabbar { background: @SURFACE@; border-bottom: 1px solid @LINE@; }
-QFrame#card { background: @SURFACE@; border: 1px solid @LINE@; border-radius: 6px; }
-QFrame#canvas { border: 1px solid @LINE@; border-radius: 6px; background: @SURFACE@; }
+QFrame#sidebar { background: @SIDEBAR@; border-right: 1px solid @LINE@; }
+QFrame#card { background: @SURFACE@; border: 1px solid @LINE@; border-radius: 8px; }
+QFrame#canvas { border: 1px solid @LINE@; border-radius: 8px; background: @SURFACE@; }
 QFrame#footer { background: @SURFACE@; border-top: 1px solid @LINE@; }
 QLabel { background: transparent; }
-QLabel#brand { font-size: 12px; font-weight: 600; }
-QLabel#title { font-size: 15px; font-weight: 600; }
-QLabel#section { font-size: 12px; font-weight: 600; }
-QLabel#eyebrow { color: @INK_3@; font-size: 10px; font-weight: 500; }
-QLabel#hint, QLabel#subtitle { color: @INK_2@; font-size: 11px; }
+QLabel#brand { font-size: 13px; font-weight: 600; }
+QLabel#title { font-size: 17px; font-weight: 600; }
+QLabel#section { font-size: 13px; font-weight: 600; }
+QLabel#eyebrow { color: @INK_3@; font-size: 11px; font-weight: 500; }
+QLabel#hint, QLabel#subtitle { color: @INK_2@; font-size: 12px; }
 QLabel#hint[tone="warning"] { color: @WARN_INK@; }
-QLabel#subtitle { font-size: 11px; }
-QLabel#state { font-size: 14px; font-weight: 600; }
+QLabel#subtitle { font-size: 12px; }
+QLabel#state { font-size: 15px; font-weight: 600; }
 QLabel#chip { color: @INK_2@; background: @BG@; border: 1px solid @LINE@;
     border-radius: 6px; padding: 3px 9px; font-size: 12px; }
 QLabel#statusBadge { border-radius: 6px; padding: 4px 10px 4px 22px; font-size: 11px; font-weight: 500; }
@@ -62,8 +62,8 @@ QLabel#kbd { color: @INK@; background: @BG@; border: 1px solid @LINE_STRONG@; bo
     border-radius: 5px; padding: 2px 7px; font-size: 12px; font-weight: 500; }
 QLabel#digit { color: @ACCENT_INK@; background: @ACCENT_SOFT@; border: 1px solid @ACCENT_LINE@; border-radius: 8px;
     font-size: 30px; font-weight: 600; min-width: 42px; min-height: 54px; }
-QPushButton { background: @SURFACE@; border: 1px solid @LINE_STRONG@; border-radius: 5px;
-    padding: 5px 10px; min-height: 14px; font-weight: 500; }
+QPushButton { background: @SURFACE@; border: 1px solid @LINE_STRONG@; border-radius: 6px;
+    padding: 7px 12px; min-height: 16px; font-weight: 500; }
 QPushButton:hover { background: #f5f7f8; border-color: #b9c4c9; }
 QPushButton:pressed { background: #eaeff1; }
 QPushButton:focus { border-color: @ACCENT@; }
@@ -73,29 +73,18 @@ QPushButton#primary:hover { background: @ACCENT_HOVER@; border-color: @ACCENT_HO
 QPushButton#primary:pressed { background: @ACCENT_PRESS@; border-color: @ACCENT_PRESS@; }
 QPushButton#primary:focus { border-color: @ACCENT_PRESS@; }
 QPushButton#primary:disabled { background: #e3e9eb; color: #97a4a9; border-color: #e3e9eb; }
-QPushButton#tab { background: transparent; border: 0; border-bottom: 2px solid transparent;
-    border-radius: 0; padding: 7px 10px 8px; color: @INK_2@; font-size: 12px; }
-QPushButton#tab:hover { background: #f0f3f4; color: @INK@; }
-QPushButton#tab:checked { color: @ACCENT_INK@; font-weight: 600; border-bottom: 2px solid @ACCENT@; }
-QPushButton#tab:focus { background: #eef4f3; }
-QPushButton#tab:checked:focus { background: transparent; }
-QPushButton#quiet { background: transparent; border: 0; color: @INK_2@; padding: 4px 6px; text-align: left; }
+QPushButton#nav { background: transparent; border: 1px solid transparent; border-radius: 6px;
+    padding: 8px 10px; text-align: left; color: @INK_2@; font-size: 13px; }
+QPushButton#nav:hover { background: #e8ecee; }
+QPushButton#nav:checked { background: @ACCENT_SOFT@; border-color: transparent; color: @ACCENT_INK@; font-weight: 600; }
+QPushButton#quiet { background: transparent; border: 0; color: @INK_2@; padding: 5px 4px; text-align: left; }
 QPushButton#quiet:hover { color: @ACCENT@; }
 QPushButton#quiet[tone="warning"] { color: @WARN_INK@; font-weight: 600; }
 QPushButton#link { background: transparent; border: 0; color: @ACCENT@; padding: 5px 2px; font-weight: 500; }
 QPushButton#link:hover { color: @ACCENT_PRESS@; }
 QPushButton#link:checked { color: @INK_2@; }
-/* Explanations live behind this small button: click opens a plain-text dialog. */
-QPushButton#help { background: transparent; border: 1px solid @LINE_STRONG@; border-radius: 11px;
-    color: @INK_2@; font-size: 12px; font-weight: 600; padding: 0;
-    min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; }
-QPushButton#help:hover { background: @ACCENT_SOFT@; border-color: @ACCENT_LINE@; color: @ACCENT_INK@; }
-QPushButton#help:pressed { background: @ACCENT_LINE@; }
-QPushButton#help:focus { border-color: @ACCENT@; border-width: 2px; }
-QDialog { background: @SURFACE@; }
-QLabel#helpText { color: @INK@; font-size: 13px; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: #fbfcfc; color: @INK@;
-    border: 1px solid @LINE_STRONG@; border-radius: 5px; padding: 4px 7px; min-height: 14px;
+    border: 1px solid @LINE_STRONG@; border-radius: 6px; padding: 6px 9px; min-height: 16px;
     selection-background-color: #cfe6e1; selection-color: @INK@; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover { border-color: #b4c0c5; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: @ACCENT@; background: #ffffff; }
@@ -114,8 +103,8 @@ QScrollBar::handle:vertical { background: #c9d2d6; border-radius: 3px; min-heigh
 QScrollBar::handle:vertical:hover { background: #aebbc0; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QCheckBox { spacing: 6px; padding: 1px 0; }
-QCheckBox::indicator { width: 28px; height: 16px; }
+QCheckBox { spacing: 10px; padding: 3px 0; }
+QCheckBox::indicator { width: 30px; height: 18px; }
 QProgressBar { border: 1px solid @LINE@; border-radius: 4px; background: @BG@;
     min-height: 10px; max-height: 10px; text-align: center; font-size: 10px; }
 QProgressBar::chunk { background: @ACCENT_LINE@; border-radius: 3px; }
@@ -145,7 +134,7 @@ class DesktopStyle(QProxyStyle):
         if element == pe.PE_IndicatorCheckBox:
             # Settings checkboxes render as switches; the widget stays a native QCheckBox.
             checked = bool(option.state & QStyle.StateFlag.State_On)
-            track = QRectF(0, 0, min(rect.width(), 28), min(rect.height(), 16))
+            track = QRectF(0, 0, min(rect.width(), 34), min(rect.height(), 20))
             track.moveCenter(rect.center())
             track.adjust(.5, .5, -.5, -.5)
             on = QColor(ACCENT if enabled else ACCENT_LINE)
@@ -205,91 +194,17 @@ def text_label(text, role="", wrap=False):
     return label
 
 
-def _show_help(anchor, text):
-    """Explanations are reveal-on-demand: never a permanent grey paragraph.
-
-    A small custom dialog keeps the title and button in Chinese and matches the
-    app palette; QMessageBox in Qt 6 ignores an explicitly set window title.
-    """
-    dialog = QDialog(anchor)
-    dialog.setWindowTitle(render(tr('说明')))
-    dialog.setMinimumWidth(380)
-    body = QVBoxLayout(dialog)
-    body.setContentsMargins(16, 14, 16, 14)
-    body.setSpacing(14)
-    label = QLabel(text)
-    label.setObjectName("helpText")
-    label.setTextFormat(Qt.TextFormat.PlainText)
-    label.setWordWrap(True)
-    body.addWidget(label)
-    actions = QHBoxLayout()
-    actions.addStretch(1)
-    close = QPushButton(tr('知道了'))
-    close.setObjectName("primary")
-    close.clicked.connect(dialog.accept)
-    actions.addWidget(close)
-    body.addLayout(actions)
-    dialog.exec()
-
-
-def help_button(*notes, parent=None):
-    """Compact '?' affordance that opens one dialog with all collected notes."""
-    text = "\n\n".join(render(note) for note in notes if note)
-    button = QPushButton("?", parent)
-    button.setObjectName("help")
-    button.setFixedSize(22, 22)
-    button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.setAccessibleName(tr('查看说明'))
-    button.setAccessibleDescription(text)
-    button.setToolTip(tr('点击查看说明'))
-    button.clicked.connect(lambda: _show_help(button, text))
-    return button
-
-
-def card(title=None, detail=None, help=None):
-    """A card whose explanations sit behind a '?' button in the heading."""
+def card(title=None, detail=None):
     box = QFrame()
     box.setObjectName("card")
     body = QVBoxLayout(box)
-    body.setContentsMargins(10, 8, 10, 8)
-    body.setSpacing(5)
-    notes = ([detail] if detail else []) + (
-        list(help) if isinstance(help, (list, tuple)) else [help] if help else [])
+    body.setContentsMargins(14, 12, 14, 12)
+    body.setSpacing(9)
     if title:
-        heading = QHBoxLayout()
-        heading.setContentsMargins(0, 0, 0, 0)
-        heading.setSpacing(6)
-        heading.addWidget(text_label(title, "section"), 1)
-        if notes:
-            heading.addWidget(help_button(*notes))
-        body.addLayout(heading)
-    elif detail:
+        body.addWidget(text_label(title, "section"))
+    if detail:
         body.addWidget(text_label(detail, "hint", True))
     return box, body
-
-
-def field_row(control, description=None):
-    """Control first, its explanation right behind it: no separate label column."""
-    row = QHBoxLayout()
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(8)
-    row.addWidget(control)
-    if description:
-        row.addWidget(text_label(description, "hint", True), 1)
-    else:
-        row.addStretch(1)
-    return row
-
-
-def option_grid(widgets, columns=2):
-    """Dense two-column switch grid, matching system preference panels."""
-    grid = QGridLayout()
-    grid.setContentsMargins(0, 0, 0, 0)
-    grid.setHorizontalSpacing(14)
-    grid.setVerticalSpacing(2)
-    for index, widget in enumerate(widgets):
-        grid.addWidget(widget, index // columns, index % columns)
-    return grid
 
 
 def keycaps(keys, description):
