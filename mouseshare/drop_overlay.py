@@ -577,8 +577,19 @@ class EdgePortal(QObject):
                 if status is not None:
                     status.setText(tr('已进入 {p0}，松手即投递', p0=self.session.peer_name))
             return
+        # An armed cross-screen drag carries its own paths: the engine's flow
+        # token changes on every handoff (and on an incoming 'enter' from the
+        # hub), so the legacy context check used to cancel the arm before the
+        # pointer could ever reach the edge. Only the edge-hint surface (no
+        # drag_paths) still needs the strict context snapshot.
+        armed = bool(self.active and self.drag_paths)
         if (not self.eligible() or self.active and (not self.valid_session(self.session)
-                or self.control_context != self.context())):
+                or (not armed and self.control_context != self.context()))):
+            if armed:
+                log('drag arm canceled', reason='eligible_or_session',
+                    eligible=bool(self.eligible()),
+                    valid_session=bool(self.valid_session(self.session)),
+                    state=self.window.engine.state, cooldown=round(self.cooldown-now, 2))
             self.cancel()
             self.hide_sensors()
             return

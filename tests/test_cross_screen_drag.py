@@ -369,6 +369,20 @@ def test_native_drag_release_records_the_generation_baseline(rig, monkeypatch, t
     assert portal.drag_paths is None
 
 
+def test_armed_native_drag_survives_an_incoming_hub_handoff(rig):
+    """A hub 'enter' changes the engine flow; it must not disarm the drag."""
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    assert portal.control_context == ('local', None)
+    window.engine.state, window.engine.flow = 'receiving', 'e' * 32
+    portal.refresh()
+    assert portal.cross_drag_armed(), 'incoming handoff canceled the armed drag'
+    assert portal.drag_paths == ['/tmp/photo.png']
+    window.engine.state, window.engine.session = 'sending', rig.peer
+    portal.refresh()
+    assert portal.active and portal.drag_paths
+
+
 def test_native_drag_without_an_edge_target_is_not_armed(rig, monkeypatch, tmp_path):
     portal = rig.portal
     source = tmp_path / 'photo.png'
