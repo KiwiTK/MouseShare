@@ -121,10 +121,13 @@ jobs:
 
   # Apple Silicon build is best-effort: the hosted macos-15 arm64 runner has
   # repeatedly hit the 15-minute queue-allocation timeout with zero steps run,
-  # which used to cancel the whole matrix and skip the release. Keep it as an
-  # independent optional job so a stuck arm64 queue never blocks publishing.
+  # which used to cancel the whole matrix and skip the release. Use macos-26
+  # (arm64, GA 2026-02-26, now backing macos-latest) and keep it as an
+  # independent optional job so a stuck queue never blocks publishing.
+  # LSMinimumSystemVersion=13.0 in scripts/build.py still governs the produced
+  # dmg's minimum macOS version, not the runner.
   build_macos_arm:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     continue-on-error: true
     steps:
