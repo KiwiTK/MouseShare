@@ -18,7 +18,7 @@ from .i18n_widgets import (
 )
 from .topology import (MAX_DEVICES, Rect, default_nodes, screens_overlap,
                       validate_layout)
-from .ui import ACCENT, ACCENT_SOFT, INK, INK_2, LINE, card, help_button, text_label
+from .ui import ACCENT, ACCENT_SOFT, INK, INK_2, LINE, card, text_label
 
 
 class DeviceNode(QGraphicsObject):
@@ -258,6 +258,8 @@ class LayoutEditor(QWidget):
         self.saving_revision = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.hint = text_label(tr('每块显示器都独立可拖动，边缘贴齐后即出现黄线。同一电脑的屏幕之间由系统搬运鼠标，摆好后点「应用到系统排列」，让 Windows 也按这个位置排列；保存后跨屏生效。'), 'hint', True)
+        layout.addWidget(self.hint)
         self.scene = QGraphicsScene(self)
         self.scene.selectionChanged.connect(self.selection_changed)
         self.view = DesktopView(self.scene)
@@ -282,9 +284,8 @@ class LayoutEditor(QWidget):
                 button.setFixedWidth(28)
             tools.addWidget(button)
         tools.addStretch(1)
-        tools.addWidget(help_button(tr('每块显示器都独立可拖动，边缘贴齐后即出现黄线。同一电脑的屏幕之间由系统搬运鼠标，摆好后点「应用到系统排列」，让 Windows 也按这个位置排列；保存后跨屏生效。')))
         layout.addLayout(tools)
-        box, body = card(tr('精确位置与显示大小'), help=tr('显示大小用于匹配不同尺寸／缩放的电脑；不修改系统分辨率。未接触的屏幕不会跨屏。每两台需要直接交接或传文件的电脑都要先完成配对。'))
+        box, body = card(tr('精确位置与显示大小'))
         # QFormLayout otherwise stretches the field column to nearly the full
         # row (~490px); keep the editors about a quarter of that.
         field_width = 120
@@ -312,6 +313,7 @@ class LayoutEditor(QWidget):
         columns.addLayout(left, 1)
         columns.addLayout(right, 1)
         body.addLayout(columns)
+        body.addWidget(text_label(tr('显示大小用于匹配不同尺寸／缩放的电脑；不修改系统分辨率。未接触的屏幕不会跨屏。每两台需要直接交接或传文件的电脑都要先完成配对。'), 'hint', True))
         layout.addWidget(box)
         self.enabled = QCheckBox(tr('按此布局跨屏，并同步到已配对的新版本设备'))
         self.enabled.setChecked(True)
@@ -329,11 +331,11 @@ class LayoutEditor(QWidget):
         row.addWidget(reload)
         self.feedback = text_label(tr('拖动后保存生效'), 'hint', True)
         row.addWidget(self.feedback, 1)
-        layout.insertLayout(0, row)
+        layout.insertLayout(1, row)
         layout.removeWidget(self.enabled)
         layout.removeWidget(self.auto_arrange)
-        layout.insertWidget(1, self.enabled)
-        layout.insertWidget(2, self.auto_arrange)
+        layout.insertWidget(2, self.enabled)
+        layout.insertWidget(3, self.auto_arrange)
 
     def update_devices(self, metadata):
         self.metadata = metadata
