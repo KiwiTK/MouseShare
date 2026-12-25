@@ -12,6 +12,9 @@ Installers include a `licenses` directory with dependency metadata and license t
   License: https://www.gnu.org/licenses/lgpl-3.0.html
 * cryptography: Apache-2.0 OR BSD-3-Clause; includes OpenSSL, whose license is bundled.
   Source: https://github.com/pyca/cryptography/tree/46.0.7
+* PyAV 19.1.0 (microphone Opus codec): BSD-3-Clause; binary wheels bundle FFmpeg
+  libraries (LGPL/GPL components as listed in the wheel metadata) and libopus (BSD-3-Clause).
+  Source: https://github.com/PyAV-Org/PyAV and https://github.com/xiph/opus
 * PyObjC (macOS): MIT. Source: https://github.com/ronaldoussoren/pyobjc
 * Python: PSF license. Source: https://www.python.org/downloads/source/
 * PyInstaller bootloader: GPL with the bootloader exception allowing bundled applications.

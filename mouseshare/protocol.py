@@ -125,6 +125,11 @@ def valid_input(message):
     if kind == 'mic_role':
         return (message.get('role') in {'off', 'source', 'sink'} and token('target', 64)
                 and ('enabled' not in message or type(message.get('enabled')) is bool))
+    if kind == 'mic_demand':
+        # Sink reports whether a local app is recording from its virtual
+        # microphone; the source only captures while that is true.
+        return (token('target', 64) and type(message.get('known')) is bool
+                and (message.get('known') is False or type(message.get('active')) is bool))
     if kind == "move":
         return number(message.get("dx"), -8192, 8192) and number(message.get("dy"), -8192, 8192)
     if kind == "key":

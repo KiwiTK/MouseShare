@@ -7,7 +7,8 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QMessageBox, QVBoxLayou
 
 from .audio import ROLES, ROLE_LABELS, capability
 from .audio_driver import (DriverInstallError, button_text, fallback_text,
-                           guide_text, install_virtual_mic, package_for)
+                           guide_text, has_receipt, install_virtual_mic,
+                           package_for, uninstall_supported, uninstall_virtual_mic)
 from .i18n import tr
 from .i18n_widgets import QCheckBox, QComboBox, QFrame, QPushButton, QWidget
 from .mic_playback import virtual_mic_devices, virtual_mic_hint
@@ -121,6 +122,10 @@ class AudioPanel(QWidget):
         self.mic_driver_button.setEnabled(package is not None)
         self.mic_driver_button.clicked.connect(self.install_mic_driver)
         mic_body.addWidget(self.mic_driver_button)
+        self.mic_driver_uninstall = QPushButton(tr('卸载由 MouseShare 安装的虚拟声卡'))
+        self.mic_driver_uninstall.setVisible(False)
+        self.mic_driver_uninstall.clicked.connect(self.uninstall_mic_driver)
+        mic_body.addWidget(self.mic_driver_uninstall)
         self._driver_bridge = _DriverBridge(self)
         self._driver_bridge.progress.connect(self._driver_progress)
         self._driver_bridge.done.connect(self._driver_done)
@@ -284,12 +289,18 @@ class AudioPanel(QWidget):
             return
         devices = virtual_mic_devices()
         if devices:
-            self.mic_driver_status.setText(tr('已检测到虚拟声卡：{p0}', p0=devices[0]))
+            suffix = (tr('（由 MouseShare 安装，可在下方卸载）')
+                      if uninstall_supported() and has_receipt() else '')
+            self.mic_driver_status.setText(tr('已检测到虚拟声卡：{p0}{p1}', p0=devices[0], p1=suffix))
         elif package_for() is None:
             self.mic_driver_status.setText(tr('未检测到虚拟声卡；当前系统需手动配置虚拟音频设备。'))
         else:
             self.mic_driver_status.setText(
                 tr('未检测到虚拟声卡，点击下方按钮即可从官方地址下载并安装 {p0}。', p0=self._driver_package))
+        if hasattr(self, 'mic_driver_uninstall'):
+            owned = uninstall_supported() and has_receipt()
+            self.mic_driver_uninstall.setVisible(owned)
+            self.mic_driver_uninstall.setEnabled(owned)
 
     def install_mic_driver(self):
         if self._driver_running or package_for() is None:
@@ -305,7 +316,11 @@ class AudioPanel(QWidget):
                     progress=lambda done, total: self._driver_bridge.progress.emit(
                         int(done), int(total)))
                 self._driver_bridge.done.emit(dict(
-                    ok=True, name=package.name, meeting_device=package.meeting_device))
+                    ok=True, name=package.name, meeting_device=package.meeting_device,
+                    restart_required=bool(getattr(package, 'restart_required', False)),
+                    restored_defaults=int(getattr(package, 'restored_defaults', 0) or 0),
+                    already_installed=bool(getattr(package, 'already_installed', False)),
+                    owned=bool(getattr(package, 'owned', True))))
             except DriverInstallError as exc:
                 self._driver_bridge.done.emit(dict(ok=False, message=str(exc)))
             except Exception as exc:  # noqa: BLE001 - never crash the GUI thread
@@ -313,6 +328,29 @@ class AudioPanel(QWidget):
                     ok=False, message=str(exc) or tr('安装虚拟声卡失败')))
 
         threading.Thread(target=work, daemon=True, name='virtual-mic-install').start()
+
+    def uninstall_mic_driver(self):
+        if self._driver_running or not uninstall_supported() or not has_receipt():
+            return
+        self._driver_running = True
+        self.mic_driver_button.setEnabled(False)
+        self.mic_driver_uninstall.setEnabled(False)
+        self.mic_driver_status.setText(tr('正在卸载由 MouseShare 安装的虚拟声卡…'))
+
+        def work():
+            try:
+                result = uninstall_virtual_mic()
+                self._driver_bridge.done.emit(dict(
+                    ok=True, uninstalled=True, removed=result.removed,
+                    restart_required=result.restart_required))
+            except DriverInstallError as exc:
+                self._driver_bridge.done.emit(dict(
+                    ok=False, message=str(exc), uninstalled=True))
+            except Exception as exc:  # noqa: BLE001 - never crash the GUI thread
+                self._driver_bridge.done.emit(dict(
+                    ok=False, message=str(exc) or tr('卸载虚拟声卡失败'), uninstalled=True))
+
+        threading.Thread(target=work, daemon=True, name='virtual-mic-uninstall').start()
 
     def _driver_progress(self, done, total):
         if not self._driver_running:
@@ -328,17 +366,53 @@ class AudioPanel(QWidget):
     def _driver_done(self, result):
         self._driver_running = False
         self.mic_driver_button.setEnabled(package_for() is not None)
+        owned = uninstall_supported() and has_receipt()
+        self.mic_driver_uninstall.setVisible(owned)
+        self.mic_driver_uninstall.setEnabled(owned)
+        if result.get('uninstalled'):
+            self._reload_mic_devices()
+            self.update_driver_status()
+            self.update_status()
+            if result.get('ok'):
+                if result.get('removed'):
+                    lines = [tr('VB-CABLE 已卸载完成。')]
+                    if result.get('restart_required'):
+                        lines.append(tr('请重启电脑完成卸载；重启前会议软件可能仍能看到 CABLE Output。'))
+                    else:
+                        lines.append(tr('重启会议或录音软件后即不再显示 CABLE Output。'))
+                else:
+                    lines = [tr('系统中未检测到由 MouseShare 安装的 VB-CABLE，已清理安装记录。')]
+                QMessageBox.information(self, tr('虚拟声卡卸载完成'), '\n'.join(lines))
+            else:
+                QMessageBox.warning(self, tr('虚拟声卡卸载未完成'), str(result.get('message', '')))
+            return
         if result.get('ok'):
             self._reload_mic_devices()
             self.update_driver_status()
             self.update_status()
             name = result.get('name', self._driver_package)
             meeting = result.get('meeting_device', '')
+            if result.get('already_installed'):
+                if result.get('owned'):
+                    lines = [tr('系统已安装 {p0}（由 MouseShare 安装）。请在会议软件里把麦克风选为「{p1}」。',
+                                p0=name, p1=meeting)]
+                else:
+                    lines = [tr('系统已检测到 {p0}（不是由 MouseShare 安装的），已直接使用，不会接管或卸载它。请在会议软件里把麦克风选为「{p1}」。',
+                                p0=name, p1=meeting)]
+                if result.get('restart_required'):
+                    lines.append(tr('该驱动当前状态异常，请重启电脑后再试。'))
+                QMessageBox.information(self, tr('虚拟声卡已就绪'), '\n'.join(lines))
+                return
             lines = [tr('{p0} 已安装完成。请在会议软件里把麦克风选为「{p1}」。',
                         p0=name, p1=meeting)]
             if sys.platform.startswith('win'):
-                lines.append(tr('请重启电脑后生效；安装过程中若弹出 Windows 驱动信任提示，请选择「安装」。'))
-                lines.append(tr('如果系统自动把默认播放设备改成了 CABLE Input，请在声音设置里改回原来的扬声器。'))
+                if result.get('restart_required'):
+                    lines.append(tr('请重启电脑后生效；安装过程中若弹出 Windows 驱动信任提示，请选择「安装」。'))
+                else:
+                    lines.append(tr('驱动已生效，无需重启；安装过程中若弹出 Windows 驱动信任提示，请选择「安装」。'))
+                if result.get('restored_defaults'):
+                    lines.append(tr('安装程序改动的系统默认播放/录音设备已恢复为安装前的设置（{p0} 项）。',
+                                    p0=result.get('restored_defaults')))
             else:
                 lines.append(tr('重启会议或录音软件即可生效；若仍看不到设备，请重启电脑。'))
             lines.append(tr('如果正在监听对端麦克风，请重新开关一次「开启共享麦克风」让声音改走虚拟声卡。'))

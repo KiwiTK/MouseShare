@@ -7,17 +7,20 @@ and a microphone source at the same time:
   sink    - accept a source stream and feed it into a virtual microphone cable
             (VB-CABLE / BlackHole), falling back to the default speaker
 """
+import queue
 import threading
+import time
 
 from PySide6.QtCore import QObject, Signal
 
-from .audio import AudioSender, valid_pcm_header
+from . import mic_codec, mic_demand
+from .audio import AudioSender
 from .audio_capture import CHANNELS, CHUNK_FRAMES, CHUNK_BYTES, playback_supported
 from .i18n import tr
 from .mic_capture import (MIC_ROLES, create_mic_capture, mic_capture_method,
                           mic_capture_supported, request_microphone_permission)
 from .mic_playback import MicPlayback, choose_mic_output
-from .network import recv_exact
+from .network import recv_exact, recv_frame
 from .protocol import ProtocolError, frame
 
 MIC_ROLE_LABELS = {
@@ -26,6 +29,8 @@ MIC_ROLE_LABELS = {
     'sink': tr('麦克风端 · 接收对端麦克风'),
 }
 VIRTUAL_MIC_SETUP = tr('在「共享麦克风」里点「一键下载并安装」装好虚拟声卡（Windows 为 VB-CABLE，macOS 为 BlackHole 2ch），再在会议软件里选择 CABLE Output / BlackHole 2ch 作为麦克风。')
+DEMAND_TTL = 8.0
+DEMAND_HEARTBEAT = 6.0
 
 
 def valid_mic_role(value):
@@ -47,8 +52,13 @@ class MicrophoneShare(QObject):
         self.peer_roles = {key: value for key, value in stored.items()
                            if valid_mic_role(value)}
         self.peer_enabled = {}
+        self.peer_demand = {}
         self.senders = {}
         self.incoming = {}
+        self.local_consumer = None
+        self.demand_device = ''
+        self._demand_sent = {}
+        self._consumer_checked_at = None
         self.lock = threading.RLock()
         self.capture = None
         self.capture_error = ''
@@ -59,6 +69,10 @@ class MicrophoneShare(QObject):
         self.capture_factory = create_mic_capture
         self.playback_factory = lambda rate, channels, device=None, on_error=None: MicPlayback(
             rate, channels, device=device, on_error=on_error)
+        self.probe_consumer = mic_demand.consumer_active
+        self.opus_available = mic_codec.opus_available
+        self.encoder_factory = mic_codec.OpusEncoder
+        self.decoder_factory = mic_codec.OpusDecoder
         sharing = getattr(window, 'sharing', None)
         if sharing is not None:
             sharing.mic_incoming = self.receive_stream
@@ -130,6 +144,18 @@ class MicrophoneShare(QObject):
         if kind != 'control_message':
             return
         message = event.get('message') or {}
+        if message.get('type') == 'mic_demand':
+            session = event.get('session')
+            key = getattr(session, 'peer_id', '')
+            if not isinstance(key, str) or not key:
+                return
+            known = bool(message.get('known'))
+            active = message.get('active') if known and type(message.get('active')) is bool else None
+            previous = self.peer_demand.get(key)
+            self.peer_demand[key] = dict(active=active, known=known, at=time.monotonic())
+            if previous is None or previous.get('active') != active or previous.get('known') != known:
+                self.reconcile()
+            return
         if message.get('type') != 'mic_role' or not valid_mic_role(message.get('role')):
             return
         session = event.get('session')
@@ -147,12 +173,23 @@ class MicrophoneShare(QObject):
 
     # ---- sender side (this computer is the microphone source) -------------
 
+    def _demand_blocked(self, peer_id):
+        """True when the sink is connected but no app is using its virtual mic."""
+        entry = self.peer_demand.get(peer_id)
+        if not entry or not entry.get('known'):
+            return False
+        if time.monotonic() - entry.get('at', 0.0) > DEMAND_TTL:
+            return False
+        return entry.get('active') is False
+
     def _wanted(self, peer_id, session):
         if not self.enabled or self.local_role != 'source':
             return False
         if self.peer_roles.get(peer_id) != 'sink':
             return False
         if self.peer_enabled.get(peer_id) is False:
+            return False
+        if self._demand_blocked(peer_id):
             return False
         network = getattr(self.window, 'network', None)
         return (getattr(session, 'connected', False)
@@ -177,7 +214,7 @@ class MicrophoneShare(QObject):
                     self.senders.pop(key).stop()
             for key, session in desired.items():
                 if key not in self.senders:
-                    sender = AudioSender(self, session)
+                    sender = MicrophoneSender(self, session)
                     self.senders[key] = sender
                     sender.start()
             want_capture = bool(desired)
@@ -237,22 +274,32 @@ class MicrophoneShare(QObject):
     # ---- receiver side (this computer is the microphone sink) -------------
 
     def receive_stream(self, channel, header):
-        """Data-lane thread: accept and route one microphone PCM stream."""
+        """Data-lane thread: accept and route one microphone stream (Opus or PCM)."""
         channel.kind = 'microphone'
         sock = channel.sock
         peer = getattr(channel, 'peer_id', '')
         ok, reason = playback_supported()
-        valid = (self.enabled and self.local_role == 'sink'
-                 and valid_pcm_header(header) and ok)
+        header_ok = mic_codec.valid_mic_header(header)
+        opus = header_ok and header.get('version') == mic_codec.OPUS_VERSION
         detail = ''
         if not self.enabled:
             detail = tr('麦克风端未开启共享音频')
         elif self.local_role != 'sink':
             detail = tr('麦克风端未设为「麦克风端」角色')
-        elif not valid_pcm_header(header):
+        elif not header_ok:
             detail = tr('两端音频格式不兼容，请升级到同一版本')
         elif not ok:
             detail = reason
+        elif opus and not self.opus_available():
+            detail = tr('接收端缺少 Opus 解码组件，请使用安装包重新安装本软件')
+        valid = not detail
+        decoder = None
+        if valid and opus:
+            try:
+                decoder = self.decoder_factory(header['channels'])
+            except Exception as exc:
+                valid = False
+                detail = tr('无法启动 Opus 解码：{p0}', p0=str(exc)[:80])
         try:
             sock.sendall(frame(dict(type='accept', accepted=bool(valid), reason=detail)))
         except OSError:
@@ -278,8 +325,17 @@ class MicrophoneShare(QObject):
         stopped = getattr(channel, 'stopped', None)
         try:
             while stopped is None or not stopped.is_set():
-                pcm = recv_exact(sock, header['chunk'])
-                playback.feed(pcm)
+                if opus:
+                    size = int.from_bytes(recv_exact(sock, 2), 'big')
+                    if size < 1 or size > header['chunk']:
+                        raise ProtocolError('Invalid Opus packet size')
+                    payload = recv_exact(sock, size)
+                    pcm = decoder.decode(payload)
+                    if pcm:
+                        playback.feed(pcm)
+                else:
+                    pcm = recv_exact(sock, header['chunk'])
+                    playback.feed(pcm)
         except (OSError, ProtocolError, ValueError):
             pass
         finally:
@@ -289,9 +345,69 @@ class MicrophoneShare(QObject):
             playback.stop()
             self.changed.emit()
 
+    # ---- demand: only capture while a local app uses the virtual mic --------
+
+    def _demand_targets(self):
+        if not self.enabled or self.local_role != 'sink':
+            return []
+        targets = []
+        for session in self._sessions():
+            key = getattr(session, 'peer_id', '')
+            if key and getattr(session, 'connected', False):
+                targets.append((key, session))
+        return targets
+
+    def _probe_local_consumer(self):
+        """Probe once for status + demand; returns (tri_state, device)."""
+        device, is_virtual = choose_mic_output(self.output_device())
+        self.demand_device = device
+        state = None
+        if is_virtual:
+            try:
+                state = self.probe_consumer(device)
+            except Exception:
+                state = None
+        self.local_consumer = state
+        self._consumer_checked_at = time.monotonic()
+        return state, device
+
+    def _consumer_state(self):
+        now = time.monotonic()
+        if self._consumer_checked_at is None or now - self._consumer_checked_at > 2.0:
+            return self._probe_local_consumer()
+        return self.local_consumer, self.demand_device
+
+    def _send_demand(self):
+        targets = self._demand_targets()
+        if not targets:
+            self._demand_sent.clear()
+            return
+        state, _device = self._probe_local_consumer()
+        known = state is not None
+        active = bool(state)
+        now = time.monotonic()
+        alive = set()
+        for key, session in targets:
+            alive.add(key)
+            sent = self._demand_sent.get(key)
+            if (sent and sent[0] == active and sent[1] == known
+                    and now - sent[2] < DEMAND_HEARTBEAT):
+                continue
+            try:
+                result = session.send(dict(type='mic_demand', target=key,
+                                           known=known, active=active))
+            except Exception:
+                result = False
+            if result is not False:
+                self._demand_sent[key] = (active, known, now)
+        for key in list(self._demand_sent):
+            if key not in alive:
+                self._demand_sent.pop(key, None)
+
     # ---- UI / lifecycle ----------------------------------------------------
 
     def tick(self):
+        self._send_demand()
         with self.lock:
             desired = self._desired_peers()
             stale = [key for key, sender in self.senders.items()
@@ -326,6 +442,10 @@ class MicrophoneShare(QObject):
                 return tr('无法发送到麦克风端：{p0}', p0=refused[0])
             if senders:
                 return tr('正在连接麦克风端…')
+            targets = [key for key, value in self.peer_roles.items()
+                       if value == 'sink' and self.peer_enabled.get(key) is not False]
+            if targets and any(self._demand_blocked(key) for key in targets):
+                return tr('对端已就绪，正在等待对端的会议/录音软件使用虚拟麦克风；开始使用后会自动采集本机麦克风（当前不会占用麦克风）')
             return tr('请把另一台电脑设为「麦克风端」，并在那台电脑开启共享音频')
         ok, reason = playback_supported()
         if not ok:
@@ -342,6 +462,10 @@ class MicrophoneShare(QObject):
                 return tr('正在把对端麦克风送入虚拟声卡「{p0}」，在会议软件里选择对应麦克风即可',
                           p0=getattr(playback, 'device', ''))
             return tr('正在本机扬声器播放对端麦克风（监听模式）；' + VIRTUAL_MIC_SETUP)
+        state, active_device = self._consumer_state()
+        if state is False and active_device:
+            return tr('已就绪；请打开会议/录音软件并把麦克风选为「{p0}」，软件开始使用后才会接收对端麦克风（未使用时不会采集对端麦克风）',
+                      p0=active_device)
         device, is_virtual = choose_mic_output(self.output_device())
         if is_virtual:
             return tr('等待麦克风源连接；将送入虚拟声卡「{p0}」', p0=device)
@@ -355,6 +479,8 @@ class MicrophoneShare(QObject):
             for playback in list(self.incoming.values()):
                 playback.stop()
             self.incoming.clear()
+            self.peer_demand.clear()
+            self._demand_sent.clear()
             self._stop_capture()
 
 
@@ -362,3 +488,58 @@ def microphone_capability():
     """One-line description of how microphone capture works on this OS."""
     ok, reason = mic_capture_supported()
     return mic_capture_method() if ok else reason
+
+
+class MicrophoneSender(AudioSender):
+    """Keeps one outbound microphone stream alive; Opus when available, else PCM.
+
+    Version 2 Opus packets are length-prefixed on the wire. When PyAV/libopus
+    is unavailable (or refuses to initialise) the sender falls back to the
+    version 1 raw PCM framing so the link still works.
+    """
+
+    def _work(self, channel):
+        channel.kind = 'microphone'
+        self._channel = channel
+        sock = channel.sock
+        channels = getattr(self.share, 'channels', CHANNELS)
+        if channels not in (1, 2):
+            channels = CHANNELS
+        encoder = None
+        if self.share.opus_available():
+            try:
+                encoder = self.share.encoder_factory(channels)
+            except Exception:
+                encoder = None
+        use_opus = encoder is not None
+        chunk_bytes = CHUNK_FRAMES * channels * 2
+        header = (mic_codec.opus_header(channels) if use_opus
+                  else mic_codec.pcm_header(channels, chunk_bytes))
+        try:
+            sock.sendall(frame(header))
+            answer = recv_frame(sock)
+            if answer.get('type') != 'accept' or answer.get('accepted') is not True:
+                self._set('refused', answer.get('reason') or tr('对方未开启共享麦克风或不是麦克风端'))
+                return
+            self._set('streaming')
+            while (not self._stop.is_set() and not channel.stopped.is_set()
+                   and self.share._wanted(self.peer_id, self.session)):
+                try:
+                    chunk = self.queue.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if use_opus:
+                    try:
+                        packets = encoder.encode(chunk)
+                    except Exception:
+                        packets = []
+                    for payload in packets:
+                        sock.sendall(mic_codec.pack_frame(payload))
+                else:
+                    sock.sendall(chunk)
+        except Exception as exc:
+            self._set('retry', str(exc))
+        finally:
+            self._channel = None
+            if self.state == 'streaming':
+                self.state = 'connecting'

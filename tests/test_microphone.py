@@ -97,6 +97,8 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(mic_module, 'playback_supported', lambda: (True, ''))
     monkeypatch.setattr(mic_module, 'request_microphone_permission', lambda: True)
     monkeypatch.setattr(mic_module, 'choose_mic_output', lambda preferred='': ('CABLE Input', True))
+    monkeypatch.setattr(mic_module.mic_codec, 'opus_available', lambda: False)
+    monkeypatch.setattr(mic_module.mic_demand, 'consumer_active', lambda device: None)
     monkeypatch.setattr('mouseshare.audio_ui.virtual_mic_devices', lambda: ['CABLE Input'])
     app = QApplication.instance() or QApplication([])
     window = QWidget()
@@ -411,3 +413,283 @@ def test_audio_panel_driver_progress_text_formats_percent_and_kilobytes(rig):
     rig.panel._driver_progress(2048, 0)
     assert '2 KB' in rig.panel.mic_driver_status.text()
     rig.panel._driver_running = False
+
+
+def test_audio_panel_uninstall_button_follows_support_and_receipt(rig, monkeypatch):
+    import mouseshare.audio_ui as audio_ui
+    panel = rig.panel
+    monkeypatch.setattr(audio_ui, 'virtual_mic_devices', lambda: [])
+    monkeypatch.setattr(audio_ui, 'uninstall_supported', lambda platform=None: True)
+    monkeypatch.setattr(audio_ui, 'has_receipt', lambda directory=None: False)
+    panel.update_driver_status()
+    assert panel.mic_driver_uninstall.isHidden()
+    assert '由 MouseShare 安装' not in panel.mic_driver_status.text()
+
+    monkeypatch.setattr(audio_ui, 'has_receipt', lambda directory=None: True)
+    monkeypatch.setattr(audio_ui, 'virtual_mic_devices',
+                        lambda: ['CABLE Input (VB-Audio Virtual Cable)'])
+    panel.update_driver_status()
+    assert not panel.mic_driver_uninstall.isHidden()
+    assert panel.mic_driver_uninstall.isEnabled()
+    status = panel.mic_driver_status.text()
+    assert '已检测到虚拟声卡：CABLE Input (VB-Audio Virtual Cable)' in status
+    assert '由 MouseShare 安装，可在下方卸载' in status
+
+    monkeypatch.setattr(audio_ui, 'uninstall_supported', lambda platform=None: False)
+    panel.update_driver_status()
+    assert panel.mic_driver_uninstall.isHidden()
+    assert '由 MouseShare 安装' not in panel.mic_driver_status.text()
+
+
+def test_audio_panel_uninstall_runs_in_background_and_reports_result(rig, monkeypatch):
+    import mouseshare.audio_ui as audio_ui
+    panel = rig.panel
+    monkeypatch.setattr(audio_ui, 'uninstall_supported', lambda platform=None: True)
+    monkeypatch.setattr(audio_ui, 'has_receipt', lambda directory=None: True)
+    calls = []
+
+    def fake_uninstall(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(removed=True, restart_required=False)
+
+    monkeypatch.setattr(audio_ui, 'uninstall_virtual_mic', fake_uninstall)
+    shown = []
+    monkeypatch.setattr(audio_ui.QMessageBox, 'information',
+                        staticmethod(lambda *args, **kwargs: shown.append(args)))
+    panel.update_driver_status()
+    assert panel.mic_driver_uninstall.isEnabled()
+    panel.mic_driver_uninstall.click()
+    assert not panel.mic_driver_uninstall.isEnabled()
+    assert not panel.mic_driver_button.isEnabled()
+    assert '正在卸载' in panel.mic_driver_status.text()
+    panel.uninstall_mic_driver()  # re-entry while busy is ignored
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not shown:
+        rig.app.processEvents()
+        time.sleep(0.01)
+    assert len(calls) == 1 and shown
+    assert '卸载完成' in shown[0][1] and '已卸载完成' in shown[0][2]
+    assert panel.mic_driver_button.isEnabled()
+    assert panel.mic_driver_uninstall.isEnabled()
+
+    panel._driver_done(dict(ok=True, uninstalled=True, removed=True, restart_required=True))
+    assert '请重启电脑完成卸载' in shown[-1][2]
+
+    panel._driver_done(dict(ok=True, uninstalled=True, removed=False, restart_required=False))
+    assert '已清理安装记录' in shown[-1][2]
+
+
+def test_audio_panel_uninstall_failure_shows_warning(rig, monkeypatch):
+    import mouseshare.audio_ui as audio_ui
+    panel = rig.panel
+    monkeypatch.setattr(audio_ui, 'uninstall_supported', lambda platform=None: True)
+    monkeypatch.setattr(audio_ui, 'has_receipt', lambda directory=None: True)
+    warnings = []
+    monkeypatch.setattr(audio_ui.QMessageBox, 'warning',
+                        staticmethod(lambda *args, **kwargs: warnings.append(args)))
+    panel._driver_done(dict(ok=False, uninstalled=True, message='卸载脚本失败：访问被拒绝'))
+    assert warnings
+    assert '虚拟声卡卸载未完成' in warnings[0][1]
+    assert '访问被拒绝' in warnings[0][2]
+    assert panel.mic_driver_button.isEnabled()
+
+
+def test_audio_panel_reports_existing_driver_ownership(rig, monkeypatch):
+    import mouseshare.audio_ui as audio_ui
+    shown = []
+    monkeypatch.setattr(audio_ui.QMessageBox, 'information',
+                        staticmethod(lambda *args, **kwargs: shown.append(args)))
+    base = dict(ok=True, name='VB-CABLE', meeting_device='CABLE Output (VB-Audio Virtual Cable)',
+                already_installed=True)
+    rig.panel._driver_done(dict(base, owned=True))
+    assert '虚拟声卡已就绪' in shown[-1][1]
+    assert '由 MouseShare 安装' in shown[-1][2]
+    assert '不会接管或卸载' not in shown[-1][2]
+
+    rig.panel._driver_done(dict(base, owned=False))
+    assert '虚拟声卡已就绪' in shown[-1][1]
+    assert '不是由 MouseShare 安装的' in shown[-1][2]
+    assert '不会接管或卸载' in shown[-1][2]
+
+
+def test_audio_panel_windows_install_reports_restart_and_restored_defaults(rig, monkeypatch):
+    import mouseshare.audio_ui as audio_ui
+    shown = []
+    monkeypatch.setattr(audio_ui.QMessageBox, 'information',
+                        staticmethod(lambda *args, **kwargs: shown.append(args)))
+    monkeypatch.setattr(audio_ui.sys, 'platform', 'win32')
+    base = dict(ok=True, name='VB-CABLE', meeting_device='CABLE Output (VB-Audio Virtual Cable)',
+                already_installed=False)
+    rig.panel._driver_done(dict(base, restart_required=False, restored_defaults=2))
+    text = shown[-1][2]
+    assert '安装完成' in shown[-1][1]
+    assert '驱动已生效，无需重启' in text
+    assert '恢复为安装前的设置（2 项）' in text
+
+    rig.panel._driver_done(dict(base, restart_required=True, restored_defaults=0))
+    text = shown[-1][2]
+    assert '请重启电脑后生效' in text
+    assert '恢复为安装前的设置' not in text
+
+    rig.panel._driver_done(dict(base, already_installed=True, owned=False,
+                                restart_required=True))
+    assert '虚拟声卡已就绪' in shown[-1][1]
+    assert '该驱动当前状态异常，请重启电脑后再试' in shown[-1][2]
+
+
+# ---- Opus compression -------------------------------------------------------
+
+class FakeEncoder:
+    def __init__(self, channels):
+        self.channels = channels
+
+    def encode(self, pcm):
+        return [b'opus-' + pcm[:12]] if pcm else []
+
+
+class FakeDecoder:
+    def __init__(self, channels):
+        self.channels = channels
+
+    def decode(self, payload):
+        return b'decoded:' + payload
+
+
+def test_mic_demand_protocol_validation():
+    assert valid_input(dict(type='mic_demand', target=B, known=True, active=False))
+    assert valid_input(dict(type='mic_demand', target=B, known=False))
+    for bad in [dict(type='mic_demand', target=B, known=True),
+                dict(type='mic_demand', target=B, known=True, active='yes'),
+                dict(type='mic_demand', target='short', known=False),
+                dict(type='mic_demand', target=B, known='no', active=True)]:
+        assert not valid_input(bad)
+
+
+def test_source_streams_opus_when_available(rig):
+    start_source(rig)
+    rig.share.opus_available = lambda: True
+    rig.share.encoder_factory = lambda channels: FakeEncoder(channels)
+    sender = rig.share.senders[B]
+    channel = FakeChannel(frame(dict(type='accept', accepted=True)))
+    worker = threading.Thread(target=sender._work, args=(channel,), daemon=True)
+    worker.start()
+    assert wait_for(lambda: sender.state == 'streaming')
+    header = json_header(channel.sock.sent[0])
+    assert header['version'] == 2 and header['codec'] == 'opus'
+    assert header['rate'] == SAMPLE_RATE and header['channels'] == CHANNELS
+    assert header['frame'] == CHUNK_FRAMES and header['chunk'] == 960
+    rig.share.capture.on_chunk(b'0123456789abcdef')
+    assert wait_for(lambda: len(channel.sock.sent) >= 2)
+    framed = channel.sock.sent[1]
+    assert framed[:2] == b'\x00\x11' and framed[2:] == b'opus-0123456789ab'
+    sender.stop()
+    worker.join(timeout=2)
+
+
+def test_sink_receives_opus_packets_and_feeds_decoded_pcm(rig):
+    rig.window.settings.set(audio_sharing=True)
+    rig.window.settings.set(mic_sharing=True)
+    rig.share.set_local_role('sink')
+    rig.share.opus_available = lambda: True
+    rig.share.decoder_factory = lambda channels: FakeDecoder(channels)
+    from mouseshare import mic_codec
+    frames = mic_codec.pack_frame(b'opus-payload') + mic_codec.pack_frame(b'second-packet')
+    channel = FakeChannel(frames)
+    worker = threading.Thread(target=rig.share.receive_stream,
+                              args=(channel, mic_codec.opus_header(CHANNELS)), daemon=True)
+    worker.start()
+    assert wait_for(lambda: channel.kind == 'microphone')
+    assert decode(channel.sock.sent[0][4:])['accepted'] is True
+    assert wait_for(lambda: any(p.chunks for p in rig.playbacks))
+    playback = rig.playbacks[0]
+    assert playback.rate == SAMPLE_RATE and playback.channels == CHANNELS
+    assert playback.chunks == [b'decoded:opus-payload', b'decoded:second-packet']
+    rig.share.stop()
+    channel.stopped.set()
+    worker.join(timeout=2)
+
+
+def test_sink_refuses_opus_when_decoder_component_missing(rig):
+    rig.window.settings.set(audio_sharing=True)
+    rig.window.settings.set(mic_sharing=True)
+    rig.share.set_local_role('sink')
+    from mouseshare import mic_codec
+    channel = FakeChannel()
+    rig.share.receive_stream(channel, mic_codec.opus_header(CHANNELS))
+    answer = decode(channel.sock.sent[0][4:])
+    assert answer['accepted'] is False and 'Opus' in answer['reason']
+
+
+def test_sink_refuses_oversized_opus_packet(rig):
+    rig.window.settings.set(audio_sharing=True)
+    rig.window.settings.set(mic_sharing=True)
+    rig.share.set_local_role('sink')
+    rig.share.opus_available = lambda: True
+    rig.share.decoder_factory = lambda channels: FakeDecoder(channels)
+    from mouseshare import mic_codec
+    channel = FakeChannel(b'\x04\x00' + b'x' * 10)  # claims 1024 > header chunk 960
+    worker = threading.Thread(target=rig.share.receive_stream,
+                              args=(channel, mic_codec.opus_header(CHANNELS)), daemon=True)
+    worker.start()
+    assert wait_for(lambda: any(p.started for p in rig.playbacks))
+    assert wait_for(lambda: rig.share.incoming == {})
+    worker.join(timeout=2)
+
+
+# ---- Demand gating ----------------------------------------------------------
+
+def test_source_waits_for_demand_and_releases_microphone(rig):
+    start_source(rig)
+    assert B in rig.share.senders and rig.share.capture is not None
+
+    def demand(active, known=True):
+        rig.share.handle_event(dict(type='control_message', session=rig.peer,
+                                    message=dict(type='mic_demand', target=B,
+                                                 known=known, active=active)))
+
+    demand(False)
+    assert B not in rig.share.senders
+    assert rig.share.capture is None
+    status = rig.share.status()
+    assert '等待对端的会议/录音软件' in status and '不会占用麦克风' in status
+
+    demand(True)
+    assert B in rig.share.senders and rig.share.capture is not None
+
+    demand(False, known=False)  # unknown probe keeps the old permissive behaviour
+    assert B in rig.share.senders and rig.share.capture is not None
+
+
+def test_sink_reports_consumer_state_and_idle_status(rig):
+    rig.window.settings.set(audio_sharing=True)
+    rig.window.settings.set(mic_sharing=True)
+    rig.share.set_local_role('sink')
+    rig.share.probe_consumer = lambda device: False
+    rig.share.tick()
+    demand_msgs = [m for m in rig.messages if m.get('type') == 'mic_demand']
+    assert demand_msgs and demand_msgs[-1] == dict(
+        type='mic_demand', target=B, known=True, active=False)
+    assert '会议/录音软件' in rig.share.status() and 'CABLE Input' in rig.share.status()
+
+    rig.share.probe_consumer = lambda device: True
+    rig.share.tick()
+    demand_msgs = [m for m in rig.messages if m.get('type') == 'mic_demand']
+    assert demand_msgs[-1]['active'] is True and demand_msgs[-1]['known'] is True
+
+    rig.share.probe_consumer = lambda device: None
+    rig.share._demand_sent.clear()
+    rig.share.tick()
+    demand_msgs = [m for m in rig.messages if m.get('type') == 'mic_demand']
+    assert demand_msgs[-1]['known'] is False
+
+
+def test_speaker_fallback_is_not_demand_gated(rig):
+    rig.window.settings.set(audio_sharing=True)
+    rig.window.settings.set(mic_sharing=True)
+    rig.share.set_local_role('sink')
+    rig.share.probe_consumer = lambda device: (_ for _ in ()).throw(AssertionError('probed'))
+    rig.window.settings.set(mic_device='__speaker__')
+    rig.share.tick()
+    demand_msgs = [m for m in rig.messages if m.get('type') == 'mic_demand']
+    assert demand_msgs and demand_msgs[-1]['known'] is False
+    rig.window.settings.set(mic_device='')

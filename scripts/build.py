@@ -1,5 +1,6 @@
 """Build a self-contained app on the current OS. CI runs this on each target architecture."""
 import importlib.metadata
+import importlib.util
 import json
 import os
 import platform
@@ -201,6 +202,11 @@ def main():
                "--collect-data", "certifi",
                "--collect-submodules", "soundcard", "--collect-data", "soundcard",
                "--hidden-import", "soundcard", "--hidden-import", "numpy"]
+    if importlib.util.find_spec("av") is not None:
+        # PyAV ships libopus for the microphone stream; collect its bundled
+        # ffmpeg shared libraries alongside the Python extension.
+        command += ["--collect-binaries", "av", "--collect-submodules", "av",
+                    "--collect-data", "av", "--hidden-import", "av"]
     if sys.platform == "darwin":
         # --strip is POSIX only: on Windows PyInstaller hands MSVC runtime DLLs
         # to MinGW's strip, which rewrites them into images the loader rejects,

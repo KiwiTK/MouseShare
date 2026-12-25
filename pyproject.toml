@@ -19,6 +19,7 @@ dependencies = [
   "pyobjc-framework-CoreMedia==12.2.2; sys_platform == 'darwin'",
   "soundcard==0.4.6; sys_platform == 'win32' or sys_platform == 'darwin'",
   "numpy==2.5.4; sys_platform == 'win32' or sys_platform == 'darwin'",
+  "av==19.1.0; sys_platform == 'win32' or sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
