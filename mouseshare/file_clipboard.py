@@ -121,8 +121,6 @@ class FileClipboard(QObject):
             self.offers[key] = dict(id=message['offer'], names=message['names'], stamp=time.monotonic(),
                                     eligible=True, sequence=self.sync.sequence(), session=session)
             self.sync.status(tr('{p0} 已复制 {p1} 项；在目标窗口按共享粘贴键', p0=session.peer_name, p1=message['count']))
-            if self.window.settings.get('file_clipboard_prefetch', False):
-                self.action('prefetch')
         elif kind == 'file_request':
             current = self.local
             if (not self.allowed() or not current or current['id'] != message['offer']
@@ -179,7 +177,7 @@ class FileClipboard(QObject):
             return
         offer = self.choose_offer()
         if not offer:
-            if destination is not None or action == 'prefetch':
+            if destination is not None:
                 self.sync.status(tr('请先在另一台电脑复制文件'))
                 return
             # Preserve native text/file paste when no remote file offer exists.
@@ -195,14 +193,14 @@ class FileClipboard(QObject):
                 return
             self.pending[token] = dict(self.snapshot(), peer=peer_id(offer['session']), offer=offer['id'],
                                        claimed=False, deadline=time.monotonic()+1800,
-                                       destination=str(destination) if destination else '', prefetch=action == 'prefetch')
+                                       destination=str(destination) if destination else '')
         if not self.send(offer['session'], dict(type='file_request', offer=offer['id'], request=token)):
             with self.lock:
                 self.pending.pop(token, None)
             self.sync.status(tr('目标电脑已断开，请重新连接'))
         else:
-            self.sync.status(tr('正在取回文件；保持目标窗口即可自动粘贴') if not destination and action != 'prefetch'
-                             else tr('正在接收文件副本…'))
+            self.sync.status(tr('正在接收文件副本…') if destination
+                             else tr('正在取回文件；保持目标窗口即可自动粘贴'))
 
     def claim(self, peer, offer, request):
         # Called by a data-channel worker; no GUI or native clipboard API here.
@@ -212,9 +210,8 @@ class FileClipboard(QObject):
                     or pending['claimed'] or pending['deadline'] < time.monotonic()):
                 return False
             pending['claimed'] = True
-            if pending.get('destination') or pending.get('prefetch'):
-                return dict(destination=pending.get('destination', ''),
-                            max_bytes=64*1024**2 if pending.get('prefetch') else 100*1024**3)
+            if pending.get('destination'):
+                return dict(destination=pending['destination'], max_bytes=100*1024**3)
             # 每次粘贴都从干净的中转目录开始：上一次没粘贴成功留下的同名
             # 文件会让接收端把新文件改名成 xxx（1）。清理在 worker 线程里
             # 只做磁盘操作，不触碰 GUI 剪贴板。
@@ -239,16 +236,6 @@ class FileClipboard(QObject):
             return
         if pending.get('destination'):
             self.sync.status(tr('文件已接收到所选文件夹'))
-            return
-        if pending.get('prefetch'):
-            current = self.offers.get(pending['peer'], {})
-            if (self.allowed() and self.window.settings.get('file_clipboard_prefetch', False)
-                    and current.get('id') == pending['offer'] and pending['sequence'] == self.sync.sequence()
-                    and self.window.network.peer_session(pending['peer']) is current.get('session')):
-                self.sync.copy_files(event['paths'])
-                self.sync.status(tr('文件已就绪，可使用系统右键「粘贴」或 Ctrl+V／⌘V'))
-            else:
-                self.sync.status(tr('文件已接收；窗口或操作已变化，可在目标窗口手动粘贴'))
             return
         # 落地在隐藏中转目录，无论能否自动粘贴都登记清理。
         self._stage_paths(event['paths'])

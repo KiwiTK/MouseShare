@@ -475,7 +475,7 @@ class SharingService:
                 sock.sendall(frame(dict(type='accept', accepted=False)))
                 return
             if isinstance(authorization, dict) and job.total > authorization['max_bytes']:
-                raise OSError(tr('文件超过预接收的 64 MiB 上限，请使用共享粘贴键按需接收'))
+                raise OSError(tr('文件超过本次接收允许的大小上限，已取消传输'))
             self.register(job)
             self.update(job, 'offered', tr('{p0} 请求发送 {p1} 项', p0=channel.peer_name, p1=len(entries)))
             if requested or self.settings.get('auto_receive_files', False):
