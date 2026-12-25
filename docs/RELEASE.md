@@ -1,3 +1,14 @@
+MouseShare v0.8.44 · 文件剪贴板按需粘贴：隐藏中转与粘贴后清理 / On-demand file paste: hidden staging and cleanup
+
+- 修复跨屏复制文件时，目标电脑**没按粘贴也会自动生成副本**：根因是「预先接收文件（≤64 MiB）」（`file_clipboard_prefetch`）开着，收到文件邀请就抢先拉取并落进可见接收目录。现在默认关闭预取，只有在本机真正按下粘贴（`Ctrl+V` / `⌘V` 或系统右键「粘贴」）时才按需拉取并粘贴到当前焦点窗口。
+- **中转文件改落隐藏目录**（设置目录下 `paste-staging`，仅当前用户可访问），不再出现在 `~/Downloads/MouseShare`；粘贴成功后登记待清理：用户随后复制了别的内容（剪贴板序列变化）立即清理旧的，若剪贴板仍引用它（还想再粘一次）则保留，300 秒 TTL 兜底、退出软件时强制清空；清理只作用于中转目录内路径，不误删外部文件。
+- 新增 4 个回归测试（隐藏中转落地与清理、不误删外部路径、退出清理、剪贴板变化即清）；全量 424 passed / 30 skipped，ruff 全绿。
+- 升级提示：三台电脑都升级到本版才全部生效；另外两台需在设置里把「预先接收文件（≤64 MiB）」也取消勾选（设置每台独立）。
+
+**English** — Fixed cross-screen file copies landing on the other computers before anyone pastes. With `file_clipboard_prefetch` on, every receiver pulled the offered files straight into the visible receive folder. Prefetch is now off and files are only pulled when you actually paste (`Ctrl+V` / `⌘V` or the system "Paste" menu), going straight into the focused window. On-demand payloads now land in a hidden per-user `paste-staging` folder instead of `~/Downloads/MouseShare`; they are registered for cleanup once pasted, deleted as soon as the clipboard changes to something else, kept while the clipboard still references them, and force-cleared after a 300 s TTL or on exit, with path checks confining deletion to the staging folder. 4 new regression tests; 424 passed / 30 skipped.
+
+---
+
 MouseShare v0.8.43 · 安装协议署名与措辞调整 / Installer license attribution and wording
 
 - 安装协议与发布者署名由上游 `makeSail` 改为 `Kiwi`：`LICENSE`、`packaging/LICENSE-zh.txt`（安装向导第一页）、`packaging/windows.iss` 的 `AppPublisher` 与 `AppPublisherURL` 一并更新为 Kiwi / KiwiTK/MouseShare。
