@@ -390,3 +390,11 @@ def test_native_drag_without_an_edge_target_is_not_armed(rig, monkeypatch, tmp_p
     _fake_drag_board(monkeypatch, [str(source)], 21)
     assert not portal.arm_from_native_drag([])
     assert portal.drag_paths is None
+
+
+def test_native_drag_arm_requires_a_drag_board(rig, monkeypatch):
+    """Non-macOS platforms have no NSDragPboard and must never arm from it."""
+    monkeypatch.setattr('mouseshare.drop_overlay.native_button_held', lambda: True)
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_drag_board', lambda: None)
+    assert not rig.portal.arm_from_native_drag([(B, 'right', None)])
+    assert rig.portal.drag_paths is None

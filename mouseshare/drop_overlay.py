@@ -500,11 +500,15 @@ class EdgePortal(QObject):
         held-button crossing. NSDragPboard still lists the files, so we can arm
         the same protocol-level drag without relying on Qt hit testing.
         """
-        if (sys.platform != 'darwin' or self.active or self.previewing or self.submitted
-                or not self.eligible()):
+        if self.active or self.previewing or self.submitted or not self.eligible():
             return False
         board = mac_drag_board()
-        change = getattr(board, 'changeCount', None)() if board is not None else None
+        if board is None:
+            return False
+        change_count = getattr(board, 'changeCount', None)
+        if not callable(change_count):
+            return False
+        change = change_count()
         if not native_button_held():
             # Baseline for the next press: stale pasteboard content from a
             # previous drag must not arm an unrelated button-held crossing.
