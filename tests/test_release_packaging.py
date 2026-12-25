@@ -69,6 +69,24 @@ def test_installer_is_simplified_chinese_only():
     assert 'Name: "{group}\\Uninstall MouseShare"' not in iss
 
 
+def test_installer_license_page_is_simplified_chinese():
+    """The isl pack translates wizard chrome only, never the LicenseFile body."""
+    iss = _read("packaging/windows.iss")
+    assert "LicenseFile=..\\LICENSE" not in iss
+    assert "LicenseFile=LICENSE-zh.txt" in iss
+    # The English original still ships: the Chinese page is a reading aid only.
+    assert 'Source: "..\\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"' in iss
+    raw = (ROOT / "packaging/LICENSE-zh.txt").read_bytes()
+    # Unicode Inno Setup needs the BOM or the Chinese text decodes as ANSI mojibake.
+    assert raw.startswith(b"\xef\xbb\xbf")
+    text = raw.decode("utf-8-sig")
+    assert "Permission is hereby granted" not in text
+    assert "THE SOFTWARE IS PROVIDED" not in text
+    assert "简体中文译本" in text
+    assert "特此免费授予" in text
+    assert "版权所有" in text
+
+
 def test_installer_tasks_two_and_three_are_unconditional():
     """Only the desktop shortcut stays optional; firewall + service always run."""
     iss = _read("packaging/windows.iss")
