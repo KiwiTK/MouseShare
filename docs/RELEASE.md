@@ -1,3 +1,16 @@
+MouseShare v0.8.52 · 跨屏拖拽落点在松手瞬间锁定、副往主 offer 抗剪贴板抖动 / Capture the drop target at release, keep drag offers alive
+
+本版继续修 v0.8.51 实测仍失败的两处：副设备往主 Win 拖不过去、Mac 上落点始终在桌面（即使松手时指针在访达文件夹窗口上方）。
+
+- **Mac 落点永远回退桌面（时序根因）**：旧实现在**文件字节传输完成之后**才解析指针落点，此时远端注入光标早已移动、引擎也可能退出 `receiving`，再读指针自然指向桌面；且原生粘贴要过 `unchanged()` 的焦点/活动计数快照，远端持续注入事件时必然失效，最后只能走桌面兜底。现在在**松手瞬间**（`drag_release` 帧）用 Quartz 窗口几何 ↔ Accessibility `AXPosition`/`AXSize` 捕获指针下的访达窗口/文件夹快照（`capture_drop_target`），随 `file_request` 的 pending 一起传递；字节到达后按快照**直投该文件夹**，或按窗口号重新 `AXRaise` 置前并强制访达原生粘贴，完全绕开 `unchanged()`。
+- **副往主静默失败（源端脆弱点）**：Windows OLE 拖拽结束会把 `CF_HDROP` 写进本地剪贴板，改变剪贴板序列号，导致刚发布的**定向 offer 被 `tick()`/`content_changed()` 回收**，接收端索取时源端回「源剪贴板已变化」。现在拖拽 offer 带 `drag` 标记被 pin 住，不受剪贴板抖动影响；`file_request` 不再误判 `sequence_changed`，接收端短等 `drag_drop` 的精确 offer（150 ms）再投递。
+- **可导出诊断**：源端武装/帧/offer、接收端帧/落点/共享开关状态/`choose_offer` 结果、`file_request` 拒绝原因、传输 pending 匹配结果，全部写入配置目录 `drag-diagnostics.txt`（Mac：`~/Library/Application Support/MouseShare/`，Windows：`%LOCALAPPDATA%\MouseShare\`）；状态栏直接给出「共享文件开关未开启」「未收到文件 offer」等明确原因。若复现时仍失败，把该文件发来即可一次定位。
+- 验证：新增落点快照、按快照直投、AX 置前强制粘贴、offer 抗剪贴板抖动、release/drop 帧顺序等测试；全量 509 passed / 30 skipped，ruff 全绿。共享麦克风仍按计划后置。
+
+**English** — Two remaining failures after v0.8.51: dragging from a secondary machine toward the hub Windows PC, and Mac drops always landing on the desktop even when released over a Finder folder window. The root cause of the latter is timing: the destination was resolved *after* the file transfer finished, when the injected cursor had already moved and `unchanged()`'s focus/activity snapshot was stale, so the desktop fallback always won. The receiver now snapshots the Finder window/folder under the pointer at the release frame (Quartz geometry matched against Accessibility `AXPosition`/`AXSize`) and either copies straight into that folder or re-raises the exact window and forces a native Finder paste. On the source, Windows OLE writes `CF_HDROP` at the end of a drag, changing the clipboard sequence and retracting the just-published targeted offer; drag offers are now pinned, and the receiver briefly waits for the exact offer from `drag_drop`. A `drag-diagnostics.txt` file in the config directory records the whole chain for one-shot diagnosis. 509 passed / 30 skipped, ruff clean. Microphone sharing stays deferred.
+
+---
+
 MouseShare v0.8.51 · 拖拽落点精确到访达窗口、屏幕录制权限并入系统权限向导 / Precise Finder drop targets and one-time permission setup
 
 本版在 v0.8.50 的「副设备 → 主 Win 拖拽」修复（精确 offer 绑定、全 peer 文件共享判定）基础上，继续修好两处实测问题：
