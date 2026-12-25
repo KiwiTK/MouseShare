@@ -1,4 +1,5 @@
 """Transient desktop file drop: invisible while idle, bound to an authenticated peer."""
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -23,6 +24,56 @@ def local_files(mime):
     if not urls or len(urls) > 4096 or not all(url.isLocalFile() and url.toLocalFile() for url in urls):
         return []
     return [url.toLocalFile() for url in urls]
+
+
+def native_button_held():
+    """Left button state straight from the HID source, without Qt's event loop.
+
+    A native Finder/Explorer drag is owned by the source application, so Qt may
+    never see the mousePressEvent that would make QApplication.mouseButtons()
+    useful. The low-level event source still knows the physical button state.
+    """
+    try:
+        if sys.platform == 'darwin':
+            import Quartz as Q
+            return bool(Q.CGEventSourceButtonState(Q.kCGEventSourceStateHIDSystemState, 0))
+        if sys.platform == 'win32':
+            import ctypes
+            return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return False
+    return False
+
+
+def mac_drag_board():
+    """NSDragPboard: the authoritative source of what Finder is dragging."""
+    if sys.platform != 'darwin':
+        return None
+    try:
+        from AppKit import NSPasteboard, NSPasteboardNameDrag
+        return NSPasteboard.pasteboardWithName_(NSPasteboardNameDrag)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None
+
+
+def mac_drag_paths(board=None):
+    """Files on the macOS drag pasteboard while Finder owns a native drag.
+
+    Qt's edge sensors are the normal arming path, but a Tool window that never
+    receives dragEnterEvent leaves ``cross_drag_armed()`` false forever, so the
+    engine vetoes any held-button crossing (``cross-blocked buttons=[1]``).
+    ``changeCount`` distinguishes a fresh drag from stale pasteboard content.
+    """
+    board = board if board is not None else mac_drag_board()
+    if board is None:
+        return []
+    try:
+        from AppKit import NSFilenamesPboardType
+        paths = board.propertyListForType_(NSFilenamesPboardType)
+        result = [str(p) for p in (paths or []) if isinstance(p, str) and Path(p).exists()]
+        return result[:4096]
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return []
 
 
 def edge_regions(layout, local_id, bounds, peers, legacy_side='right', selected='', *, desktop_bounds=None):
@@ -120,7 +171,12 @@ class EdgeSensor(QWidget):
         painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
 
     def dragEnterEvent(self, event):
-        paths = local_files(event.mimeData())
+        mime = event.mimeData()
+        paths = local_files(mime)
+        log('sensor dragEnter', peer=getattr(self.session, 'peer_id', '')[:8],
+            side=self.side, urls=len(paths), has_urls=bool(mime and mime.hasUrls()),
+            formats=list(mime.formats())[:12] if mime else [],
+            cross_screen=self.owner.cross_screen_mode())
         if paths and self.owner.cross_screen_mode():
             accepted = self.owner.begin_drag(self.session, paths)
         elif paths:
@@ -128,6 +184,7 @@ class EdgeSensor(QWidget):
                                         self.mapToGlobal(event.position().toPoint()))
         else:
             accepted = False
+        log('sensor dragEnter result', accepted=bool(accepted), urls=len(paths))
         if accepted:
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
@@ -243,6 +300,7 @@ class EdgePortal(QObject):
         self.drag_token = ''
         self.drag_entered = False
         self._crossed_at = 0.0
+        self._native_drag_generation = None
         self.cooldown = 0
         self.preview_deadline = 0
         self.timer = QTimer(self)
@@ -323,6 +381,12 @@ class EdgePortal(QObject):
     def begin_drag(self, session, paths):
         """Arm a native drag; the handoff to the peer is the drop, not an edge hint."""
         if self.previewing or self.active or time.monotonic() < self.cooldown or not self.valid_session(session):
+            log('begin_drag refused', peer=getattr(session, 'peer_id', '')[:8],
+                previewing=self.previewing, active=self.active,
+                cooldown=round(self.cooldown-time.monotonic(), 2),
+                valid_session=bool(self.valid_session(session)),
+                eligible=bool(self.eligible()), state=self.window.engine.state,
+                ui_state=self.window.ui_state.get('state'))
             return False
         self.active, self.session, self.submitted = True, session, False
         self.control_context = self.context()
@@ -414,6 +478,58 @@ class EdgePortal(QObject):
     def screen(self):
         return QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
 
+    def routes(self):
+        """Valid peers and their physical edge strips on the current display."""
+        screen = self.screen()
+        if not screen:
+            return {}, []
+        peers = {key: session for key, session in list(self.window.network.sessions.items())
+                  if self.valid_session(session)}
+        layout = self.window.settings.get('desktop_layout', {})
+        selected = getattr(self.window.network.session, 'peer_id', '')
+        regions = edge_regions(layout, self.window.identity.id, screen.geometry(), peers,
+                              self.window.settings.get('side'), selected,
+                              desktop_bounds=screen.virtualGeometry())
+        return peers, regions
+
+    def arm_from_native_drag(self, regions):
+        """Arm from the OS drag pasteboard when Qt's edge sensors never fired.
+
+        On macOS a Finder drag may never deliver dragEnterEvent to our Tool
+        strip; then cross_drag_armed() stays false and the engine refuses the
+        held-button crossing. NSDragPboard still lists the files, so we can arm
+        the same protocol-level drag without relying on Qt hit testing.
+        """
+        if (sys.platform != 'darwin' or self.active or self.previewing or self.submitted
+                or not self.eligible()):
+            return False
+        board = mac_drag_board()
+        change = getattr(board, 'changeCount', None)() if board is not None else None
+        if not native_button_held():
+            # Baseline for the next press: stale pasteboard content from a
+            # previous drag must not arm an unrelated button-held crossing.
+            self._native_drag_generation = change
+            return False
+        if change is None or self._native_drag_generation == change:
+            return False
+        paths = mac_drag_paths(board)
+        if not paths:
+            return False
+        keys = {peer for peer, _, _ in regions}
+        selected = getattr(self.window.network.session, 'peer_id', '')
+        key = selected if selected in keys else next(iter(keys), '')
+        session = self.window.network.peer_session(key)
+        if session is None or key not in keys:
+            log('native drag arm no target', keys=sorted(k[:8] for k in keys),
+                selected=selected[:8], count=len(paths))
+            return False
+        armed = self.begin_drag(session, paths)
+        log('native drag arm', armed=bool(armed), peer=key[:8], count=len(paths),
+            regions=len(regions), generation=change)
+        if armed:
+            self._native_drag_generation = change
+        return armed
+
     def refresh(self):
         if self.closed:
             return
@@ -429,7 +545,7 @@ class EdgePortal(QObject):
         physical_held = (1 in self.window.backend.buttons
                          or 1 in getattr(self.window.backend, 'injected_buttons', set()))
         qt_held = bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton)
-        held = physical_held or qt_held
+        held = physical_held or qt_held or native_button_held()
         # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
         # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
         # 交接期间（pending/sending）跳过下面的 eligible/context 检查，否则
@@ -492,14 +608,12 @@ class EdgePortal(QObject):
         if not held or now < self.cooldown:
             self.hide_sensors()
             return
-        screen = self.screen()
-        if not screen:
+        peers, regions = self.routes()
+        if not regions:
+            self.hide_sensors()
             return
-        peers = {key: session for key, session in list(self.window.network.sessions.items()) if self.valid_session(session)}
-        layout = self.window.settings.get('desktop_layout', {})
-        selected = getattr(self.window.network.session, 'peer_id', '')
-        regions = edge_regions(layout, self.window.identity.id, screen.geometry(), peers,
-                               self.window.settings.get('side'), selected, desktop_bounds=screen.virtualGeometry())
+        if self.arm_from_native_drag(regions):
+            return  # armed from the OS drag board; the next tick handles the handoff
         key = tuple((peer, side, rect.x(), rect.y(), rect.width(), rect.height(), id(peers[peer]))
                     for peer, side, rect in regions)
         if key != self.routes_key:

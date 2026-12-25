@@ -323,3 +323,56 @@ def test_release_before_drop_still_uses_the_offer_that_arrives_in_the_hop(rig):
 def test_protocol_rejects_a_malformed_offer_on_the_drop_frame():
     assert not valid_input(dict(type='drag_drop', drop='d'*32, offer='nope',
                                 count=1, names=['photo.png']))
+
+
+def _fake_drag_board(monkeypatch, paths, generation):
+    board = SimpleNamespace(changeCount=lambda: generation)
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_drag_board', lambda: board)
+    monkeypatch.setattr('mouseshare.drop_overlay.mac_drag_paths', lambda b=None: list(paths))
+    monkeypatch.setattr('mouseshare.drop_overlay.native_button_held', lambda: True)
+    return board
+
+
+def test_native_drag_board_arms_the_cross_screen_drag(rig, monkeypatch, tmp_path):
+    """A Finder drag that never reaches a Qt sensor still arms the protocol drag."""
+    portal = rig.portal
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    _fake_drag_board(monkeypatch, [str(source)], 7)
+    regions = [(rig.peer.peer_id, 'right', None)]
+    assert portal.arm_from_native_drag(regions) is True
+    assert portal.drag_paths == [str(source)] and portal.session is rig.peer
+    assert portal.cross_drag_armed()
+    assert portal._native_drag_generation == 7
+    assert not portal.arm_from_native_drag(regions), 'one generation arms at most one drag'
+
+
+def test_stale_drag_pasteboard_does_not_arm_a_plain_button_hold(rig, monkeypatch, tmp_path):
+    portal = rig.portal
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    _fake_drag_board(monkeypatch, [str(source)], 7)
+    portal._native_drag_generation = 7  # baseline recorded on the previous release
+    regions = [(rig.peer.peer_id, 'right', None)]
+    assert not portal.arm_from_native_drag(regions)
+    assert portal.drag_paths is None and not portal.cross_drag_armed()
+
+
+def test_native_drag_release_records_the_generation_baseline(rig, monkeypatch, tmp_path):
+    portal = rig.portal
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    _fake_drag_board(monkeypatch, [str(source)], 11)
+    monkeypatch.setattr('mouseshare.drop_overlay.native_button_held', lambda: False)
+    assert not portal.arm_from_native_drag([(rig.peer.peer_id, 'right', None)])
+    assert portal._native_drag_generation == 11
+    assert portal.drag_paths is None
+
+
+def test_native_drag_without_an_edge_target_is_not_armed(rig, monkeypatch, tmp_path):
+    portal = rig.portal
+    source = tmp_path / 'photo.png'
+    source.write_text('x', encoding='utf-8')
+    _fake_drag_board(monkeypatch, [str(source)], 21)
+    assert not portal.arm_from_native_drag([])
+    assert portal.drag_paths is None
