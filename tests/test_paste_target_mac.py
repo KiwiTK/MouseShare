@@ -186,3 +186,63 @@ def test_paste_files_at_cursor_lands_on_mac_desktop(mac, tmp_path):
     assert destination == tmp_path
     assert (tmp_path / 'report.txt').read_text(encoding='utf-8') == 'hello'
     assert copied == [str(tmp_path / 'report.txt')]
+
+
+def test_release_snapshot_captures_the_finder_window_not_the_desktop(mac, monkeypatch, tmp_path):
+    folder = tmp_path / 'Projects'
+    folder.mkdir()
+    _fake_accessibility(monkeypatch, [
+        dict(document=f'file://{tmp_path}', number=17, geometry=(0, 0, 1920, 1080)),
+        dict(document=f'file://{folder}', number=42, geometry=(100, 100, 800, 600)),
+    ])
+    info = window('访达', FINDER_PID, 0, 100, 100, 800, 600)
+    info[kCGWindowNumber] = 42
+    mac.setattr('mouseshare.paste_target._mac_window_under_cursor', lambda: (FINDER_PID, info))
+    mac.setattr('mouseshare.paste_target._mac_desktop_folder', lambda: tmp_path)
+    snap = pt.capture_drop_target()
+    assert snap['kind'] == 'finder_window'
+    assert snap['folder'] == str(folder)
+    assert snap['window_number'] == 42
+    assert snap['bounds'] == (100, 100, 800, 600)
+    assert snap['pid'] == FINDER_PID
+
+
+def test_release_snapshot_without_ax_document_still_keeps_the_finder_window(mac, monkeypatch, tmp_path):
+    """Recent Finder hides AXDocument: keep the exact window for a native paste."""
+    _fake_accessibility(monkeypatch, [
+        dict(number=17, geometry=(0, 0, 1920, 1080)),
+        dict(number=42, geometry=(100, 100, 800, 600)),
+    ])
+    info = window('访达', FINDER_PID, 0, 100, 100, 800, 600)
+    info[kCGWindowNumber] = 42
+    mac.setattr('mouseshare.paste_target._mac_window_under_cursor', lambda: (FINDER_PID, info))
+    mac.setattr('mouseshare.paste_target._mac_desktop_folder', lambda: tmp_path)
+    snap = pt.capture_drop_target()
+    assert snap['kind'] == 'finder_window' and snap['folder'] is None
+    assert snap['window_number'] == 42
+
+
+def test_release_snapshot_on_the_desktop(mac, tmp_path):
+    mac.setattr('mouseshare.paste_target._mac_window_under_cursor',
+                lambda: (APP_PID, window('微信', APP_PID, 0, 48, 183, 914, 664)))
+    mac.setattr('mouseshare.paste_target._mac_desktop_folder', lambda: tmp_path)
+    assert pt.capture_drop_target() == dict(platform='darwin', kind='desktop', folder=str(tmp_path))
+
+
+def test_deliver_to_captured_folder_and_re_raise_the_window(mac, monkeypatch, tmp_path):
+    folder = tmp_path / 'Projects'
+    folder.mkdir()
+    source = tmp_path / 'report.txt'
+    source.write_text('hello', encoding='utf-8')
+    placed = pt.deliver_to_folder([str(source)], folder)
+    assert placed is not None and (folder / 'report.txt').read_text(encoding='utf-8') == 'hello'
+    _fake_accessibility(monkeypatch, [
+        dict(number=17, geometry=(0, 0, 1920, 1080)),
+        dict(number=42, geometry=(100, 100, 800, 600)),
+    ])
+    monkeypatch.setattr('AppKit.NSRunningApplication', SimpleNamespace(
+        runningApplicationWithProcessIdentifier_=lambda pid: SimpleNamespace(
+            activateWithOptions_=lambda options: True)))
+    snap = dict(platform='darwin', kind='finder_window', folder=None,
+                window_number=42, pid=FINDER_PID, bounds=(100, 100, 800, 600))
+    assert pt.raise_finder_window(snap) is True

@@ -35,7 +35,7 @@ def rig(tmp_path, monkeypatch):
                                      send_files=lambda paths, **kw: sends.append((paths, kw)))
     window.share_panel = SimpleNamespace(status=QLabel())
     control = SimpleNamespace(allowed=lambda: True,
-                              offer_files=lambda paths, sessions=None: offers.append(paths) or 'f'*32,
+                              offer_files=lambda paths, sessions=None, **kw: offers.append(paths) or 'f'*32,
                               action=lambda *a, **kw: (actions.append(a), pastes.append(kw)))
     window.file_clipboard = control
     portal = EdgePortal(window)
@@ -235,9 +235,11 @@ def test_receiver_pastes_once_on_release_and_hides_preview(rig):
     for message in (enter, release, drop):
         rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=message))
     timers = [a for a in rig.actions if a and a[0] == 'timer']
-    assert len(timers) == 1, 'release and drop are one logical drop'
-    timers[0][1]()
-    assert ('paste',) in rig.actions
+    assert len(timers) == 2, 'release waits briefly for drag_drop, then pastes'
+    for _, timer in timers:
+        timer()
+    assert rig.actions.count(('paste',)) == 1, 'release and drop are one logical drop'
+    assert rig.pastes[-1].get('drop') is not None, 'target is captured at release time'
     assert not rig.receiver.preview.isVisible()
 
 
@@ -276,9 +278,9 @@ def test_offer_is_targeted_at_the_drag_destination(rig):
     assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
     window.engine.state, window.engine.session = 'sending', rig.peer
     targeted = []
-    window.file_clipboard.offer_files = lambda paths, sessions=None: targeted.append(sessions)
+    window.file_clipboard.offer_files = lambda paths, sessions=None, **kw: targeted.append((sessions, kw.get('drag')))
     portal.handle_event(dict(type='drag_release'))
-    assert targeted == [[rig.peer]]
+    assert targeted == [([rig.peer], True)]
 
 
 def test_receiver_binds_the_paste_to_the_announcing_peer(rig):
@@ -289,8 +291,9 @@ def test_receiver_binds_the_paste_to_the_announcing_peer(rig):
     for message in (enter, release, drop):
         rig.receiver.handle_event(dict(type='control_message', session=other, message=message))
     timers = [a for a in rig.actions if a and a[0] == 'timer']
-    assert len(timers) == 1
-    timers[0][1]()
+    assert len(timers) == 2
+    for _, timer in timers:
+        timer()
     assert rig.pastes and rig.pastes[-1]['offer'] == 'f'*32
     assert rig.pastes[-1]['session'] is other
 
@@ -301,10 +304,11 @@ def test_release_before_drop_still_uses_the_offer_that_arrives_in_the_hop(rig):
     drop = dict(type='drag_drop', drop='d'*32, offer='a'*32, count=1, names=['photo.png'])
     rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=enter))
     rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=release))
-    # drag_drop lands within the 60 ms paste hop, after the release frame.
+    # drag_drop lands after the release frame, within the short waiting hop.
     rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=drop))
     timers = [a for a in rig.actions if a and a[0] == 'timer']
-    timers[0][1]()
+    for _, timer in timers:
+        timer()
     assert rig.pastes[-1]['offer'] == 'a'*32
 
 

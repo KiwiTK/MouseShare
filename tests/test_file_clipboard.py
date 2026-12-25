@@ -405,3 +405,73 @@ def test_targeted_offer_notifies_only_the_drag_destination(hub, tmp_path):
     assert offer_id == control.local['id']
     assert [m['type'] for m in messages if m['type'] == 'file_offer'] == ['file_offer']
     assert not [m for m in other_messages if m['type'] == 'file_offer']
+
+
+def _complete(hub, drop, tmp_path):
+    """Drive a paste through the file_request/transfer path with a release snapshot."""
+    control, peer, calls, messages, sequence, focus, app = hub
+    offer(hub)
+    source = tmp_path / 'demo.txt'
+    source.write_text('hello', encoding='utf-8')
+    control.action('paste', drop=drop)
+    request = next(m for m in messages if m['type'] == 'file_request')
+    assert control.pending[request['request']]['drop'] == drop
+    assert control.claim(peer.peer_id, request['offer'], request['request'])
+    focus[0] = 999  # a remote pointer always changes the focus/activity snapshot
+    event = dict(type='transfer', direction='receive', status='complete',
+                 request=request['request'], peer=peer.peer_id, offer=request['offer'],
+                 paths=[str(source)], detail='')
+    control.transfer(event)
+    return source
+
+
+def test_drag_snapshot_delivers_into_the_release_folder_despite_changed_context(hub, tmp_path):
+    control, peer, calls, messages, sequence, focus, app = hub
+    folder = tmp_path / 'Projects'
+    folder.mkdir()
+    _complete(hub, dict(platform='darwin', kind='finder_window', folder=str(folder)), tmp_path)
+    assert (folder / 'demo.txt').read_text(encoding='utf-8') == 'hello'
+    assert 'paste' not in calls, 'a captured folder bypasses the native paste chord'
+
+
+def test_drag_snapshot_forces_finder_paste_when_ax_document_is_hidden(hub, tmp_path, monkeypatch):
+    control, peer, calls, messages, sequence, focus, app = hub
+    drop = dict(platform='darwin', kind='finder_window', folder=None,
+                window_number=42, pid=379, bounds=(100, 100, 800, 600))
+    raised = []
+    monkeypatch.setattr('mouseshare.file_clipboard.raise_finder_window',
+                        lambda target: raised.append(target) or True)
+    timers = []
+    monkeypatch.setattr('mouseshare.file_clipboard.QTimer.singleShot',
+                       lambda ms, fn: timers.append(fn))
+    _complete(hub, drop, tmp_path)
+    assert raised == [drop]
+    assert timers, 'the native paste hop must still be armed'
+    timers[0]()
+    assert 'paste' in calls, 'unchanged() must not veto a cross-screen drop'
+
+
+def test_drag_offer_survives_the_source_clipboard_changing(hub, tmp_path):
+    """OLE ends the local drag by publishing CF_HDROP; that must not retract the offer."""
+    control, peer, calls, messages, sequence, focus, app = hub
+    source = tmp_path / 'demo.txt'
+    source.write_text('hello', encoding='utf-8')
+    offer_id = control.offer_files([source], sessions=[peer], drag=True)
+    assert offer_id and control.local['drag']
+    sequence[0] += 1
+    control.content_changed([], sequence[0])
+    control.tick()
+    assert control.local and control.local['id'] == offer_id
+    control.receive(peer, dict(type='file_request', offer=offer_id, request='r'*32))
+    assert any(kw.get('request') == 'r'*32 for a, kw in calls if isinstance(kw, dict) and 'request' in kw)
+    assert not any(m.get('type') == 'file_error' for m in messages)
+
+
+def test_plain_offer_is_still_invalidated_by_a_local_copy(hub, tmp_path):
+    control, peer, calls, messages, sequence, focus, app = hub
+    source = tmp_path / 'demo.txt'
+    source.write_text('hello', encoding='utf-8')
+    control.offer_files([source])
+    sequence[0] += 1
+    control.tick()
+    assert control.local is None

@@ -12,10 +12,12 @@ from PySide6.QtWidgets import QApplication
 
 from .clipboard import wayland_session
 from .config import data_dir
+from .drag_diag import log
 from .engine import peer_id, supports
 from .i18n import exception_text, tr
 from .paste_target import (activate_window_at_cursor, deliver_to_desktop,
-                           finder_paste_pending, paste_files_at_cursor)
+                           deliver_to_folder, finder_paste_pending,
+                           paste_files_at_cursor, raise_finder_window)
 
 # 按需粘贴的文件先落在隐藏中转目录，粘贴后立即清理，避免污染可见接收目录，
 # 也避免下一次粘贴因同名文件残留被自动加上（1）。
@@ -71,16 +73,22 @@ class FileClipboard(QObject):
         self.local = None
 
     def content_changed(self, paths, sequence):
-        self.clear_local()
+        # An OLE drag ending changes the local clipboard (CF_HDROP / Qt mime)
+        # right after the source published its targeted drag offer. That change
+        # has nothing to do with the offer and must not retract it.
+        if not (self.local or {}).get('drag'):
+            self.clear_local()
         for offer in self.offers.values():
             offer['eligible'] = False
 
-    def offer_files(self, paths, sessions=None):
+    def offer_files(self, paths, sessions=None, *, drag=False):
         """Publish paths as an on-demand offer and return its id.
 
         ``sessions`` narrows the offer to one peer for a cross-screen drag. A
         broadcast offer on a hub with several peers leaves stale offers in the
         receiver's table, so the drop must name the exact offer it consumes.
+        ``drag`` pins the offer against clipboard-sequence churn caused by the
+        native OLE drag loop finishing on the source machine.
         """
         if not self.allowed():
             return ''
@@ -92,7 +100,8 @@ class FileClipboard(QObject):
             raise ValueError(tr('文件名无法共享'))
         peers = self.sessions() if sessions is None else [s for s in sessions if s is not None]
         self.clear_local(peers)
-        self.local = dict(id=uuid.uuid4().hex, paths=paths, sequence=self.sync.sequence(), names=names)
+        self.local = dict(id=uuid.uuid4().hex, paths=paths, sequence=self.sync.sequence(),
+                          names=names, drag=drag)
         self.sync.last_sequence = self.sync.sequence_provider()
         self.sync.active = True
         message = dict(type='file_offer', offer=self.local['id'], count=len(paths), names=names)
@@ -126,16 +135,27 @@ class FileClipboard(QObject):
         if kind == 'file_clear':
             if self.offers.get(key, {}).get('id') == message['offer']:
                 self.offers.pop(key, None)
-        elif kind == 'file_offer' and self.allowed():
-            self.offers[key] = dict(id=message['offer'], names=message['names'], stamp=time.monotonic(),
-                                    eligible=True, sequence=self.sync.sequence(), session=session)
-            self.sync.status(tr('{p0} 已复制 {p1} 项；在目标窗口按共享粘贴键', p0=session.peer_name, p1=message['count']))
+        elif kind == 'file_offer':
+            ok = self.allowed()
+            log('recv file_offer', peer=key, offer=message['offer'],
+                count=message.get('count'), allowed=ok,
+                offers=list(self.offers))
+            if ok:
+                self.offers[key] = dict(id=message['offer'], names=message['names'], stamp=time.monotonic(),
+                                        eligible=True, sequence=self.sync.sequence(), session=session)
+                self.sync.status(tr('{p0} 已复制 {p1} 项；在目标窗口按共享粘贴键', p0=session.peer_name, p1=message['count']))
         elif kind == 'file_request':
             current = self.local
-            if (not self.allowed() or not current or current['id'] != message['offer']
-                    or current['sequence'] != self.sync.sequence()):
+            reason = ('not_allowed' if not self.allowed() else 'no_local' if not current
+                      else 'offer_mismatch' if current['id'] != message['offer']
+                      else 'sequence_changed' if (not current.get('drag')
+                                                   and current['sequence'] != self.sync.sequence()) else '')
+            if reason:
+                log('file_request refused', peer=key, offer=message['offer'], reason=reason,
+                    local=(current or {}).get('id', ''), sequence=self.sync.sequence())
                 self.send(session, dict(type='file_error', request=message['request'], message=tr('源剪贴板已变化，请重新复制')))
                 return
+            log('file_request accepted', peer=key, offer=message['offer'])
             try:
                 self.service.send_files(current['paths'], clipboard=True, peer_id=key,
                                         request=message['request'], offer=message['offer'])
@@ -171,9 +191,15 @@ class FileClipboard(QObject):
                 and pending['activity'] == self.engine.activity_counter
                 and pending['sequence'] == self.sync.sequence() and pending['context'] == self.context())
 
-    def action(self, action, destination=None, *, offer=None, session=None):
-        """Paste, optionally bound to an exact offer/source session (DragKey)."""
+    def action(self, action, destination=None, *, offer=None, session=None, drop=None):
+        """Paste, optionally bound to an exact offer/source session (DragKey).
+
+        ``drop`` is the release-instant target snapshot from CrossScreenDrop;
+        it lets the bytes land at the folder that was under the pointer instead
+        of re-reading the pointer seconds later.
+        """
         if not self.allowed():
+            log('action refused', reason='not_allowed', action=action, peer=peer_id(session))
             return
         if destination is not None:
             destination = Path(destination).resolve(strict=True)
@@ -192,8 +218,15 @@ class FileClipboard(QObject):
             # An older peer may not send the offer id; at least keep the claim
             # on the machine that actually announced the drag.
             chosen = self.choose_offer(session=session)
+        log('choose_offer', action=action, requested=offer, session=peer_id(session),
+            chosen=(chosen or {}).get('id', ''), offers={k: v['id'] for k, v in self.offers.items()},
+            drop=drop)
         offer = chosen
         if not offer:
+            log('no offer to claim', action=action, session=peer_id(session))
+            if drop is not None:
+                self.sync.status(tr('跨屏拖拽未收到文件 offer：请确认源端已开启「共享文件剪贴板」'))
+                return
             if destination is not None:
                 self.sync.status(tr('请先在另一台电脑复制文件'))
                 return
@@ -210,7 +243,10 @@ class FileClipboard(QObject):
                 return
             self.pending[token] = dict(self.snapshot(), peer=peer_id(offer['session']), offer=offer['id'],
                                        claimed=False, deadline=time.monotonic()+1800,
-                                       destination=str(destination) if destination else '')
+                                       destination=str(destination) if destination else '',
+                                       drop=drop)
+        log('file_request sent', request=token, peer=peer_id(offer['session']),
+            offer=offer['id'], target=drop)
         if not self.send(offer['session'], dict(type='file_request', offer=offer['id'], request=token)):
             with self.lock:
                 self.pending.pop(token, None)
@@ -246,8 +282,17 @@ class FileClipboard(QObject):
         with self.lock:
             pending = self.pending.get(token)
             if not pending or pending['peer'] != event.get('peer') or pending['offer'] != event.get('offer'):
+                log('transfer pending mismatch', request=token, status=event['status'],
+                    peer=event.get('peer'), offer=event.get('offer'),
+                    pending=bool(pending),
+                    expected_peer=(pending or {}).get('peer', ''),
+                    expected_offer=(pending or {}).get('offer', ''),
+                    pending_keys=list(self.pending))
                 return
             self.pending.pop(token)
+        log('transfer event', request=token, status=event['status'],
+            peer=event.get('peer'), offer=event.get('offer'),
+            paths=len(event['paths']), drop=pending.get('drop'))
         if event['status'] != 'complete':
             self.sync.status(tr('文件粘贴未完成：') + event['detail'])
             return
@@ -259,6 +304,53 @@ class FileClipboard(QObject):
         def cleanup():
             self._cleanup_staged(force=True, ignore_clipboard=True)
             self._staged_sequence = None
+        # 跨屏拖拽：落点在松手瞬间已快照，字节到达时（几秒后）指针早已移走、
+        # 引擎也可能已退出 receiving，重新解析落点必然指向桌面；而
+        # unchanged() 的焦点/活动计数快照在远端持续注入事件时必然失效，
+        # 原生粘贴被挡下后只能兜底桌面。这里按快照直接投递。
+        drop = pending.get('drop')
+        if drop:
+            log('drag delivery', target=drop)
+            if drop.get('folder'):
+                captured = deliver_to_folder(event['paths'], drop['folder'])
+                if captured:
+                    destination, copied = captured
+                    self.sync.status(tr('文件已放到鼠标位置：{p0}（{p1} 项）',
+                                       p0=str(destination), p1=len(copied)))
+                    log('drag delivered to folder', folder=str(destination), count=len(copied))
+                    QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)
+                    return
+                log('drag folder copy failed', folder=drop['folder'])
+            if drop.get('kind') == 'finder_window':
+                if raise_finder_window(drop):
+                    self.sync.copy_files(event['paths'])
+                    self._staged_sequence = self.sync.sequence()
+                    def finder_paste():
+                        self.backend.clipboard_shortcut('paste')
+                        self.sync.status(tr('文件已送到访达窗口'))
+                    log('drag finder paste armed')
+                    QTimer.singleShot(150, finder_paste)
+                    QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)
+                    return
+                log('drag finder window unavailable', target=drop)
+                fallback = deliver_to_desktop(event['paths'])
+                if fallback:
+                    self.sync.status(tr('文件已放到桌面（访达窗口未就绪）'))
+                    QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)
+                    return
+            # A non-folder application window still wants the native paste, but
+            # without the focus/activity snapshot veto that a remote pointer
+            # always trips after the transfer has taken a few seconds.
+            activate_window_at_cursor()
+            self.sync.copy_files(event['paths'])
+            self._staged_sequence = self.sync.sequence()
+            def forced_paste():
+                self.backend.clipboard_shortcut('paste')
+                self.sync.status(tr('文件已送到目标窗口'))
+            log('drag forced native paste')
+            QTimer.singleShot(150, forced_paste)
+            QTimer.singleShot(PASTE_CLEANUP_MS, cleanup)
+            return
         # 系统粘贴键只送进前台窗口；指针由另一台电脑驱动时前台窗口往往不是
         # 鼠标落点（桌面/资源管理器常被 MouseShare 或其他窗口盖住），此前就
         # 会「文件进了 paste-staging 又消失，桌面上什么都没有」。能解析出
@@ -356,7 +448,8 @@ class FileClipboard(QObject):
 
     def tick(self):
         now = time.monotonic()
-        if self.local and (self.local['sequence'] != self.sync.sequence() or not self.allowed()):
+        if self.local and ((not self.local.get('drag') and self.local['sequence'] != self.sync.sequence())
+                          or not self.allowed()):
             self.clear_local()
         if self.copy_wait:
             sequence, deadline, focus = self.copy_wait

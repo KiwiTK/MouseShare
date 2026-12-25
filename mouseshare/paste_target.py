@@ -502,3 +502,81 @@ def deliver_to_desktop(paths):
         return None
     copied = copy_into(paths, directory)
     return (directory, copied) if copied else None
+
+
+def deliver_to_folder(paths, folder):
+    """Copy staged files into a folder captured earlier (no pointer lookup)."""
+    if not folder:
+        return None
+    copied = copy_into(paths, Path(folder))
+    return (Path(folder), copied) if copied else None
+
+
+def capture_drop_target():
+    """Snapshot the drop target at the *release* instant.
+
+    Resolving the destination only when the bytes arrive (seconds later) is
+    too late: the injected pointer has usually moved on and the engine has
+    already left ``receiving``, so a Finder folder window looks like the
+    desktop. The snapshot is plain data, safe to keep on a transfer pending.
+    """
+    try:
+        if sys.platform == 'darwin':
+            from Quartz import kCGWindowBounds, kCGWindowNumber, kCGWindowOwnerName
+            pid, info = _mac_window_under_cursor()
+            desktop = _mac_desktop_folder()
+            if (info is not None and pid
+                    and str(info.get(kCGWindowOwnerName) or '') in _MAC_FINDER_OWNERS
+                    and _mac_finder_window(pid, info) is not None):
+                bounds = info.get(kCGWindowBounds) or {}
+                folder = _mac_finder_folder(info, pid)
+                return dict(platform='darwin', kind='finder_window',
+                            folder=str(folder) if folder else None,
+                            window_number=info.get(kCGWindowNumber), pid=pid,
+                            bounds=(bounds.get('X', 0), bounds.get('Y', 0),
+                                    bounds.get('Width', 0), bounds.get('Height', 0)))
+            return dict(platform='darwin', kind='desktop',
+                        folder=str(desktop) if desktop else None)
+        if sys.platform == 'win32':
+            folder = destination_at_cursor()
+            return dict(platform='win32', kind='folder' if folder else 'app',
+                        folder=str(folder) if folder else None)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None
+    return None
+
+
+def raise_finder_window(drop):
+    """Re-raise the exact Finder window captured at release, without the pointer."""
+    if sys.platform != 'darwin' or not drop or drop.get('kind') != 'finder_window':
+        return False
+    try:
+        from ApplicationServices import AXUIElementCopyAttributeValue, AXUIElementPerformAction
+        from AppKit import (NSApplicationActivateIgnoringOtherApps, NSRunningApplication)
+        pid = int(drop.get('pid') or 0)
+        if not pid:
+            return False
+        error, windows = _mac_ax_attributes(pid)
+        if error or not windows:
+            return False
+        number, bounds = drop.get('window_number'), drop.get('bounds')
+        matched = None
+        for window in windows:
+            if number is not None:
+                failed, value = AXUIElementCopyAttributeValue(window, 'AXWindowNumber', None)
+                if not failed and value is not None and int(value) == int(number):
+                    matched = window
+                    break
+            geometry = _mac_ax_geometry(window)
+            if geometry and bounds and all(abs(a - b) <= 2 for a, b in zip(geometry, bounds)):
+                matched = window
+                break
+        if matched is None:
+            return False
+        AXUIElementPerformAction(matched, 'AXRaise')
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app is not None:
+            app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+        return True
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return False

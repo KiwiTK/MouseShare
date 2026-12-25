@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import QApplication
 
 from .backdrop import Backdrop
+from .drag_diag import log
 from .drop_design import DropVisual
 from .i18n import exception_text, tr
 from .i18n_widgets import QWidget
@@ -285,9 +286,16 @@ class EdgePortal(QObject):
         """
         if event.get('type') != 'drag_release':
             return
+        log('source button release', active=self.active, handoff=self._in_handoff(),
+            submitted=self.submitted, state=self.window.engine.state,
+            peer=getattr(self.session, 'peer_id', ''))
         if self._in_handoff() and not self.submitted:
             self.finish_local_drag()
             self.deliver_cross_screen()
+        elif self._in_handoff():
+            log('source release ignored', reason='already submitted')
+        else:
+            log('source release ignored', reason='not in handoff')
 
     def announce_drag(self):
         """DndPreview/DndEnter: let the peer show the drag while it is in flight."""
@@ -299,8 +307,10 @@ class EdgePortal(QObject):
         try:
             self.session.send(dict(type='drag_enter', drop=self.drag_token,
                                    count=len(self.drag_paths), names=names))
-        except (OSError, ValueError):
-            pass
+            log('source drag_enter', peer=getattr(self.session, 'peer_id', ''),
+                drop=self.drag_token, count=len(self.drag_paths), names=names)
+        except (OSError, ValueError) as exc:
+            log('source drag_enter failed', error=repr(exc))
 
     def cancel_drag(self):
         if self.drag_entered and self.session and self.session.connected:
@@ -325,6 +335,8 @@ class EdgePortal(QObject):
         status = getattr(getattr(self.window, 'share_panel', None), 'status', None)
         if status is not None:
             status.setText(tr('跨屏拖拽已就绪，拖进 {p0} 后松手', p0=session.peer_name))
+        log('source begin_drag', peer=session.peer_id, drop=self.drag_token,
+            count=len(paths), state=self.window.engine.state)
         return True
 
     def cross_drag_armed(self):
@@ -354,19 +366,24 @@ class EdgePortal(QObject):
         names = [Path(p).name for p in paths[:12]]
         try:
             control = getattr(self.window, 'file_clipboard', None)
+            allowed = bool(control and control.allowed())
+            log('source deliver', peer=getattr(session, 'peer_id', ''), drop=self.drag_token,
+                count=len(paths), allowed=allowed, names=names)
             if control and control.allowed():
                 # Reuse the on-demand paste path, but publish the offer as the
                 # drag crosses (oink's Announced/Offered) so the receiver can
                 # request bytes the instant the button is released. The offer is
                 # *targeted*: a hub with several peers otherwise keeps a stale
                 # offer from another machine and claims the wrong one.
-                offer_id = control.offer_files(paths, sessions=[session])
+                offer_id = control.offer_files(paths, sessions=[session], drag=True)
                 session.send(dict(type='drag_release', drop=self.drag_token))
                 drop = dict(type='drag_drop', drop=self.drag_token,
                             count=len(paths), names=names)
                 if offer_id:
                     drop['offer'] = offer_id
                 session.send(drop)
+                log('source frames sent', peer=getattr(session, 'peer_id', ''),
+                    drop=self.drag_token, offer=offer_id)
                 self.window.share_panel.status.setText(
                     tr('已拖到 {p0}，正在投放到鼠标位置', p0=session.peer_name))
             else:
