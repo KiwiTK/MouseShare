@@ -33,7 +33,7 @@ ROLE_LABELS = {
     'local': tr('本机 · 声音只留在本机'),
 }
 MAX_AUDIO_CHUNK = 65536
-PERMISSION_TEXT = tr('需要开启系统「屏幕录制」权限才能采集本机声音：请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，然后重新开启共享音频；若仍提示权限不足，请退出并重新打开 MouseShare')
+PERMISSION_TEXT = tr('需要开启系统「屏幕录制」权限才能采集本机声音：请点击顶栏「系统权限」，一次性开启辅助功能、输入监控与屏幕录制三项，然后点击「重启 MouseShare」')
 
 
 def valid_role(value):

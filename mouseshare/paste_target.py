@@ -10,6 +10,7 @@ other applications. All calls are best-effort and side-effect free on
 unsupported platforms or in headless test environments.
 """
 import ctypes
+import os
 import shutil
 import sys
 from ctypes import wintypes
@@ -64,6 +65,12 @@ def _mac_window_under_cursor():
                 continue
             if layer != 0 or owner in _MAC_OVERLAY_OWNERS:
                 continue
+            # The receiver's own drag ghost (a stay-on-top Tool window) must
+            # never be mistaken for the drop target. Qt puts it in front of the
+            # Finder folder window; resigning it here is what makes a Win -> Mac
+            # drag land in the folder under the pointer instead of the desktop.
+            if pid == os.getpid():
+                continue
             return pid, info
         return desktop_pid, None
     except (AttributeError, OSError, ValueError, TypeError, ImportError):
@@ -83,19 +90,119 @@ def _mac_desktop_folder():
     return None
 
 
-def _mac_finder_folder():
-    """Folder shown by the front Finder window; best effort (needs Automation)."""
+def _mac_url_path(text):
+    """Turn Finder's AXDocument/AppleScript URL into an existing folder path."""
     try:
-        from AppKit import NSAppleScript
-        script = NSAppleScript.alloc().initWithSource_(
-            'tell application "Finder" to get POSIX path of (target of front window as alias)')
-        result, error = script.executeAndReturnError_(None)
-        if error or result is None:
+        from Foundation import NSURL
+        url = NSURL.URLWithString_(str(text))
+        if url is None:
+            url = NSURL.fileURLWithPath_(str(text))
+        if url is None:
             return None
-        path = Path(str(result.stringValue()))
+        path = Path(str(url.path()))
         return path if path.is_dir() else None
     except (AttributeError, OSError, ValueError, TypeError, ImportError):
         return None
+
+
+def _mac_ax_attributes(pid, attribute='AXWindows'):
+    """(error, value) from Accessibility; pyobjc needs the explicit out arg."""
+    try:
+        from ApplicationServices import (AXUIElementCopyAttributeValue,
+                                         AXUIElementCreateApplication)
+        return AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), attribute, None)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return -1, None
+
+
+def _mac_ax_folder(pid, window_number=None):
+    """Folder of a Finder window via AXDocument, when the OS exposes it.
+
+    Recent macOS Finder builds leave AXDocument empty even with Accessibility
+    granted, so this is only an optimization: :func:`_mac_finder_window` and a
+    native paste are the general solution and need no Automation approval.
+    """
+    try:
+        from ApplicationServices import AXUIElementCopyAttributeValue
+    except ImportError:
+        return None
+    error, windows = _mac_ax_attributes(pid)
+    if error or not windows:
+        return None
+    folders = []
+    for window in windows:
+        failed, document = AXUIElementCopyAttributeValue(window, 'AXDocument', None)
+        if failed or not document:
+            continue
+        folder = _mac_url_path(document)
+        if folder is None:
+            continue
+        if window_number is not None:
+            number_error, number = AXUIElementCopyAttributeValue(window, 'AXWindowNumber', None)
+            if not number_error and number is not None and int(number) == int(window_number):
+                return folder
+        folders.append(folder)
+    return folders[0] if window_number is None and len(folders) == 1 else None
+
+
+def _mac_ax_geometry(window):
+    """(x, y, w, h) of an AX window, or None."""
+    try:
+        from ApplicationServices import (AXUIElementCopyAttributeValue, AXValueGetValue,
+                                         kAXValueCGPointType, kAXValueCGSizeType)
+        pos_error, position = AXUIElementCopyAttributeValue(window, 'AXPosition', None)
+        size_error, size = AXUIElementCopyAttributeValue(window, 'AXSize', None)
+        if pos_error or size_error:
+            return None
+        ok_point, point = AXValueGetValue(position, kAXValueCGPointType, None)
+        ok_size, extent = AXValueGetValue(size, kAXValueCGSizeType, None)
+        if not (ok_point and ok_size):
+            return None
+        return point.x, point.y, extent.width, extent.height
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None
+
+
+def _mac_finder_window(pid, info):
+    """AX element of the exact Finder window described by Quartz ``info``.
+
+    Quartz window bounds and AXPosition/AXSize are identical global
+    coordinates, so matching them finds the window under the pointer even
+    when several Finder windows are open and another one is frontmost.
+    """
+    try:
+        from Quartz import kCGWindowBounds
+        bounds = info.get(kCGWindowBounds) or {}
+        target = (float(bounds.get('X', 0)), float(bounds.get('Y', 0)),
+                  float(bounds.get('Width', 0)), float(bounds.get('Height', 0)))
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None
+    error, windows = _mac_ax_attributes(pid)
+    if error or not windows:
+        return None
+    for window in windows:
+        geometry = _mac_ax_geometry(window)
+        if geometry is None:
+            continue
+        if all(abs(a - b) <= 2 for a, b in zip(geometry, target)):
+            return window
+    return None
+
+
+def _mac_finder_folder(info=None, pid=None):
+    """Folder shown by the Finder window under the pointer, when exposed via AX.
+
+    AppleScript's "target of front window" used to be the fallback here, but it
+    needs a separate Automation grant (a fourth system prompt) and reports the
+    desktop when the drag made Finder lose focus. :func:`_mac_finder_window`
+    plus a native Finder paste handles every macOS version without it.
+    """
+    try:
+        from Quartz import kCGWindowNumber
+        number = info.get(kCGWindowNumber) if info else None
+    except ImportError:
+        number = None
+    return _mac_ax_folder(pid, number) if pid else None
 
 
 def window_at_cursor():
@@ -157,14 +264,32 @@ def activate_window_at_cursor():
                     u.AttachThreadInput(current, target.value, False)
             return int(u.GetForegroundWindow() or 0) == token
         if sys.platform == 'darwin':
-            token = window_at_cursor()
-            if not token:
+            pid, info = _mac_window_under_cursor()
+            # Activating the Finder *desktop* (or our own ghost window) is what
+            # makes an open Finder folder window fall behind during a drag.
+            # Folder drops are delivered directly, so only a real application
+            # window may ever need activation for the native-paste fallback.
+            if not pid or info is None or pid == os.getpid():
                 return False
+            raised = False
+            try:
+                from Quartz import kCGWindowOwnerName
+                if str(info.get(kCGWindowOwnerName) or '') in _MAC_FINDER_OWNERS:
+                    window = _mac_finder_window(pid, info)
+                    if window is not None:
+                        from ApplicationServices import AXUIElementPerformAction
+                        # Finder pastes into its key window. Raising the exact
+                        # window under the pointer (not just the Finder app) is
+                        # what keeps the drop out of the desktop folder.
+                        raised = not AXUIElementPerformAction(window, 'AXRaise')
+            except (AttributeError, OSError, ValueError, TypeError, ImportError):
+                pass
             from AppKit import NSRunningApplication, NSApplicationActivateIgnoringOtherApps
-            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(token)
-            if app is None or app.isActive():
-                return False
-            return bool(app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
+            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            if app is None:
+                return raised
+            activated = bool(app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
+            return raised or activated
     except (AttributeError, OSError, ValueError, TypeError, ImportError):
         return False
     return False
@@ -284,13 +409,20 @@ def destination_at_cursor():
             if not pid:
                 return None
             if info is not None and str(info.get(kCGWindowOwnerName) or '') in _MAC_FINDER_OWNERS:
-                folder = _mac_finder_folder()
+                folder = _mac_finder_folder(info, pid)
                 if folder is not None:
                     return folder
-            # Win -> Mac used to fall through to a synthetic Cmd+V aimed at
-            # whatever window Quartz happened to report (often the Dock), so the
-            # transferred files just disappeared. Deliver straight into the
-            # desktop folder instead, mirroring the Windows receiver.
+                # A Finder *folder* window, not the desktop. Deliver through
+                # Finder's own paste into that window instead of assuming the
+                # desktop: returning the desktop here sent every Win -> Mac
+                # folder drop to the desktop even when released inside the
+                # folder. ``activate_window_at_cursor`` raises this exact
+                # window first, so the native paste has the right target.
+                if _mac_finder_window(pid, info) is not None:
+                    return None
+            # Nothing resolvable under the pointer (desktop, Dock, another app):
+            # deliver straight into the desktop folder, mirroring the Windows
+            # receiver, so files never vanish into paste-staging.
             return _mac_desktop_folder()
     except (AttributeError, OSError, ValueError, TypeError, ImportError):
         return None
@@ -344,3 +476,29 @@ def paste_files_at_cursor(paths):
         return None
     copied = copy_into(paths, destination)
     return (destination, copied) if copied else None
+
+
+def finder_paste_pending():
+    """A Finder folder window under the pointer wants Finder's own paste."""
+    try:
+        if sys.platform != 'darwin':
+            return False
+        from Quartz import kCGWindowOwnerName
+        pid, info = _mac_window_under_cursor()
+        return bool(pid and info is not None and pid != os.getpid()
+                    and str(info.get(kCGWindowOwnerName) or '') in _MAC_FINDER_OWNERS
+                    and _mac_finder_window(pid, info) is not None)
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return False
+
+
+def deliver_to_desktop(paths):
+    """Last-resort delivery when a native paste cannot be injected at all."""
+    try:
+        directory = _mac_desktop_folder() if sys.platform == 'darwin' else _desktop_folder()
+    except (AttributeError, OSError, ValueError, TypeError, ImportError):
+        return None
+    if directory is None:
+        return None
+    copied = copy_into(paths, directory)
+    return (directory, copied) if copied else None

@@ -1,6 +1,5 @@
 """Shared-audio tab: speaker sharing between computers (microphone later)."""
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMessageBox, QVBoxLayout
 
 from .audio import ROLES, ROLE_LABELS, capability
@@ -43,11 +42,6 @@ class AudioPanel(QWidget):
         self.local.currentIndexChanged.connect(self.change_local)
         row.addWidget(self.local, 1)
         body.addLayout(row)
-        self.permission = QPushButton(tr('打开「屏幕录制」权限设置'))
-        self.permission.setToolTip(tr('在「隐私与安全性 → 屏幕录制」勾选 MouseShare 后重新打开共享音频'))
-        self.permission.clicked.connect(self.open_permission)
-        self.permission.setVisible(False)
-        body.addWidget(self.permission)
         self.diagnose_button = QPushButton(tr('音频自检（约 3 秒，结果可复制给我）'))
         self.diagnose_button.clicked.connect(self.run_diagnostics)
         body.addWidget(self.diagnose_button)
@@ -87,9 +81,6 @@ class AudioPanel(QWidget):
             self.local.setCurrentIndex(index)
             self.local.blockSignals(False)
         self.update_status()
-
-    def open_permission(self):
-        QDesktopServices.openUrl(QUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'))
 
     def run_diagnostics(self):
         """Check capture and playback locally, then show the report."""
@@ -163,4 +154,3 @@ class AudioPanel(QWidget):
         if share is None:
             return
         self.status.setText(share.status())
-        self.permission.setVisible(bool(share.needs_screen_permission()))

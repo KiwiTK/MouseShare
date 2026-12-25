@@ -4,6 +4,9 @@ The source announces the drag as the pointer crosses; the peer keeps a small
 translucent card under the injected cursor until the button is released. It is
 input-transparent so the real drop still lands on the folder beneath it.
 """
+import os
+import sys
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
@@ -18,10 +21,12 @@ class DragPreview(QWidget):
         super().__init__(None, Qt.WindowType.Tool
                         | Qt.WindowType.FramelessWindowHint
                         | Qt.WindowType.WindowStaysOnTopHint
+                        | Qt.WindowType.WindowDoesNotAcceptFocus
                         | Qt.WindowType.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setWindowTitle(tr('MouseShare 跨屏拖拽'))
         self.names, self.count = [], 0
         self.timer = QTimer(self)
@@ -30,6 +35,11 @@ class DragPreview(QWidget):
         self.resize(240, 58)
 
     def show_files(self, names, count):
+        # Showing any Qt window may briefly make MouseShare the frontmost app
+        # on macOS, which pushes the open Finder folder window behind the
+        # desktop and turns every drop into a desktop drop. Remember who owned
+        # the screen before the ghost appeared and hand it straight back.
+        front = self._frontmost_app()
         self.names = list(names)[:3]
         self.count = max(count, len(self.names))
         metrics = QFontMetrics(self.font())
@@ -38,8 +48,31 @@ class DragPreview(QWidget):
         self.follow()
         self.show()
         self.raise_()
+        if front is not None:
+            self._restore_frontmost(front)
         if not self.timer.isActive():
             self.timer.start()
+
+    def _frontmost_app(self):
+        if sys.platform != 'darwin':
+            return None
+        try:
+            from AppKit import NSWorkspace
+            app = NSWorkspace.sharedWorkspace().frontmostApplication()
+            if app and int(app.processIdentifier()) != os.getpid():
+                return app
+        except (AttributeError, ValueError, TypeError, ImportError):
+            pass
+        return None
+
+    def _restore_frontmost(self, app):
+        try:
+            from AppKit import NSWorkspace
+            current = NSWorkspace.sharedWorkspace().frontmostApplication()
+            if current and int(current.processIdentifier()) == os.getpid():
+                app.activateWithOptions_(0)
+        except (AttributeError, ValueError, TypeError, ImportError):
+            pass
 
     def follow(self):
         point = QCursor.pos()

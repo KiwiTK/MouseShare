@@ -61,7 +61,9 @@ def probe_capture(duration=2.0):
         report['errors'].append(reason)
         return report
     if sys.platform == 'darwin' and not report['allowed']:
-        report['errors'].append(tr('缺少「屏幕录制」权限，未尝试启动采集'))
+        # Diagnosis only: obtaining permission belongs to the unified
+        # "系统权限" guide shown after installation, not to this probe.
+        report['errors'].append(tr('缺少「屏幕录制」权限；请在顶栏「系统权限」中开启并重启 MouseShare'))
         return report
     capture = None
 

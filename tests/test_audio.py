@@ -298,7 +298,9 @@ def test_missing_screen_permission_is_reported_and_not_started(rig, monkeypatch)
     assert rig.share.needs_screen_permission()
     assert '屏幕录制' in rig.share.status()
     rig.panel.update_status()
-    assert not rig.panel.permission.isHidden()
+    # Permission acquisition lives in the unified "系统权限" guide, not here.
+    assert not hasattr(rig.panel, 'permission')
+    assert '系统权限' in rig.panel.status.text()
 
 
 def test_float_to_pcm16_clips_and_packs_little_endian():

@@ -1,5 +1,6 @@
 """Win -> Mac file paste: land in a real folder, never in the Dock overlay."""
 import os
+import sys
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -10,7 +11,7 @@ Quartz = pytest.importorskip("Quartz")
 from mouseshare import paste_target as pt  # noqa: E402
 
 from Quartz import (kCGWindowBounds, kCGWindowLayer,  # noqa: E402
-                    kCGWindowOwnerName, kCGWindowOwnerPID)
+                    kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID)
 
 POINT = SimpleNamespace(x=400.0, y=400.0)
 FINDER_PID, APP_PID, DOCK_PID = 379, 11062, 73606
@@ -51,6 +52,109 @@ def test_desktop_pid_is_used_when_no_application_window_covers_the_pointer(mac):
     assert (pid, info) == (FINDER_PID, None)
 
 
+def test_own_drag_ghost_is_not_the_drop_target(mac):
+    """The receiver's stay-on-top ghost sits in front of the Finder folder."""
+    mac.setattr('mouseshare.paste_target._mac_cursor_windows', lambda: (POINT, [
+        window('MouseShare', os.getpid(), 0, 410, 410, 240, 58),
+        window('访达', FINDER_PID, 0, 100, 100, 800, 600),
+        window('访达', FINDER_PID, -2147483603),
+    ]))
+    pid, info = pt._mac_window_under_cursor()
+    assert pid == FINDER_PID
+    assert info.get(kCGWindowBounds)['Width'] == 800
+
+
+def test_finder_desktop_is_never_activated(mac):
+    mac.setattr('mouseshare.paste_target._mac_window_under_cursor', lambda: (FINDER_PID, None))
+    assert pt.activate_window_at_cursor() is False
+
+
+def _fake_accessibility(monkeypatch, specs):
+    """Minimal ApplicationServices stand-in: AX windows with doc/id/geometry."""
+    elements = [object() for _ in specs]
+    by_element = dict(zip(elements, specs))
+    raises = []
+
+    def copy(element, attribute, out=None):
+        if isinstance(element, tuple):  # the application element
+            return (0, elements) if attribute == 'AXWindows' else (-25212, None)
+        spec = by_element.get(element) or {}
+        if attribute == 'AXDocument' and spec.get('document'):
+            return 0, spec['document']
+        if attribute == 'AXWindowNumber' and spec.get('number') is not None:
+            return 0, spec['number']
+        if attribute == 'AXPosition' and spec.get('geometry'):
+            return 0, ('point', *spec['geometry'][:2])
+        if attribute == 'AXSize' and spec.get('geometry'):
+            return 0, ('size', *spec['geometry'][2:])
+        return -25212, None
+
+    def value_get(value, kind, out=None):
+        if value[0] == 'point':
+            return True, SimpleNamespace(x=value[1], y=value[2])
+        if value[0] == 'size':
+            return True, SimpleNamespace(width=value[1], height=value[2])
+        return False, None
+
+    def perform(element, action):
+        raises.append((element, action))
+        return 0
+
+    monkeypatch.setitem(sys.modules, 'ApplicationServices', SimpleNamespace(
+        AXUIElementCreateApplication=lambda pid: ('app', pid),
+        AXUIElementCopyAttributeValue=copy, AXValueGetValue=value_get,
+        AXUIElementPerformAction=perform,
+        kAXWindowsAttribute='AXWindows', kAXDocumentAttribute='AXDocument',
+        kAXValueCGPointType=1, kAXValueCGSizeType=2))
+    return elements, raises
+
+
+def test_ax_folder_uses_the_window_under_the_pointer(mac, monkeypatch, tmp_path):
+    folder = tmp_path / 'Projects'
+    folder.mkdir()
+    _fake_accessibility(monkeypatch, [
+        dict(document=f'file://{tmp_path}', number=17, geometry=(0, 0, 1920, 1080)),
+        dict(document=f'file://{folder}', number=42, geometry=(100, 100, 800, 600)),
+    ])
+    assert pt._mac_ax_folder(FINDER_PID, 42) == folder
+    info = window('访达', FINDER_PID, 0, 100, 100, 800, 600)
+    info[kCGWindowNumber] = 42
+    assert pt._mac_finder_folder(info, FINDER_PID) == folder
+
+
+def test_finder_window_drop_lands_in_that_folder_even_with_a_background_window(mac, monkeypatch, tmp_path):
+    folder = tmp_path / 'Projects'
+    folder.mkdir()
+    _fake_accessibility(monkeypatch, [
+        dict(document=f'file://{tmp_path}', number=17, geometry=(0, 0, 1920, 1080)),
+        dict(document=f'file://{folder}', number=42, geometry=(100, 100, 800, 600)),
+    ])
+    info = window('访达', FINDER_PID, 0, 100, 100, 800, 600)
+    info[kCGWindowNumber] = 42
+    mac.setattr('mouseshare.paste_target._mac_window_under_cursor', lambda: (FINDER_PID, info))
+    mac.setattr('mouseshare.paste_target._mac_desktop_folder', lambda: tmp_path)
+    assert pt.destination_at_cursor() == folder
+
+
+def test_finder_folder_window_is_never_turned_into_a_desktop_drop(mac, monkeypatch, tmp_path):
+    """Finder hides AXDocument; a folder window must defer to Finder's paste."""
+    elements, raises = _fake_accessibility(monkeypatch, [
+        dict(number=17, geometry=(0, 0, 1920, 1080)),
+        dict(number=42, geometry=(100, 100, 800, 600)),
+    ])
+    info = window('访达', FINDER_PID, 0, 100, 100, 800, 600)
+    info[kCGWindowNumber] = 42
+    monkeypatch.setattr('AppKit.NSRunningApplication', SimpleNamespace(
+        runningApplicationWithProcessIdentifier_=lambda pid: SimpleNamespace(
+            isActive=lambda: False, activateWithOptions_=lambda options: True)))
+    mac.setattr('mouseshare.paste_target._mac_window_under_cursor', lambda: (FINDER_PID, info))
+    mac.setattr('mouseshare.paste_target._mac_desktop_folder', lambda: tmp_path)
+    assert pt._mac_finder_window(FINDER_PID, info) is elements[1]
+    assert pt.destination_at_cursor() is None
+    assert pt.activate_window_at_cursor() is True
+    assert raises == [(elements[1], 'AXRaise')]
+
+
 def test_destination_is_desktop_when_another_app_is_frontmost(mac, tmp_path):
     mac.setattr('mouseshare.paste_target._mac_window_under_cursor',
                 lambda: (APP_PID, window('微信', APP_PID, 0, 48, 183, 914, 664)))
@@ -63,7 +167,7 @@ def test_finder_window_uses_its_current_folder(mac, tmp_path):
     folder.mkdir()
     mac.setattr('mouseshare.paste_target._mac_window_under_cursor',
                 lambda: (FINDER_PID, window('访达', FINDER_PID, 0, 100, 100, 800, 600)))
-    mac.setattr('mouseshare.paste_target._mac_finder_folder', lambda: folder)
+    mac.setattr('mouseshare.paste_target._mac_finder_folder', lambda info=None, pid=None: folder)
     mac.setattr('mouseshare.paste_target._mac_desktop_folder', lambda: tmp_path)
     assert pt.destination_at_cursor() == folder
 

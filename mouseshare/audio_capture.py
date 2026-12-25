@@ -75,7 +75,7 @@ def playback_supported():
 
 def capture_method():
     if sys.platform == 'darwin':
-        return tr('macOS 通过 ScreenCaptureKit 采集系统声音（首次使用需在系统设置中允许「屏幕录制」）。')
+        return tr('macOS 通过 ScreenCaptureKit 采集系统声音（需在「系统权限」中开启「屏幕录制」并重启软件）。')
     if sys.platform == 'win32':
         return tr('Windows 通过 WASAPI 回环采集默认扬声器的声音，不需要虚拟声卡。')
     return tr('共享扬声器目前仅在 Windows 与 macOS 上可用。')
@@ -90,6 +90,17 @@ def screen_capture_allowed():
         return bool(CGPreflightScreenCaptureAccess())
     except Exception:
         return True
+
+
+def request_screen_capture():
+    """Prompt for Screen Recording once, from the unified permission guide."""
+    if sys.platform != 'darwin':
+        return False
+    try:
+        from Quartz import CGRequestScreenCaptureAccess
+        return bool(CGRequestScreenCaptureAccess())
+    except (ImportError, AttributeError, ValueError, OSError):
+        return False
 
 
 def float_to_pcm16(samples):

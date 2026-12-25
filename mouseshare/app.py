@@ -51,7 +51,7 @@ from .instance import START_TIMEOUT, PROBE_TIMEOUT, claim, discard, forward, loc
 from .layout_ui import LayoutEditor
 from .manual_update import UpdateController, is_newer, reveal
 from .network import Discovery, Network
-from .permissions import PermissionGuide
+from .permissions import PermissionGuide, permission_status
 from .security import Identity
 from .share_ui import SharePanel
 from .sharing import SharingService
@@ -734,7 +734,7 @@ class MainWindow(QMainWindow):
             self.permission_button.setIcon(line_icon("shield", INK_2 if state["ready"] else WARN_INK, 17))
             self.permission_button.style().unpolish(self.permission_button)
             self.permission_button.style().polish(self.permission_button)
-        self.permission_button.setToolTip(state["error"] or tr('检查辅助功能和输入监控权限'))
+        self.permission_button.setToolTip(state["error"] or tr('检查辅助功能、输入监控与屏幕录制权限'))
         self.update_map()
         self.update_actions()
         self.tray.setToolTip(tr('MouseShare · {title}', title=title))
@@ -959,9 +959,19 @@ class MainWindow(QMainWindow):
             self.notice(exception_text(exc))
             self.save_feedback(exception_text(exc), warning=True)
 
+    def permissions_ready(self):
+        """All three TCC grants present: no first-run guide needed."""
+        if sys.platform != 'darwin' or self.demo:
+            return True
+        try:
+            return all(permission_status(self.backend).values())
+        except Exception:  # noqa: BLE001 - never let a probe break startup
+            return True
+
     def check_permissions(self):
         if self.permission_guide is None:
-            provider = (lambda: {"accessibility": False, "input_monitoring": False}) if self.demo else None
+            provider = (lambda: {"accessibility": False, "input_monitoring": False,
+                                 "screen_capture": False}) if self.demo else None
             self.permission_guide = PermissionGuide(
                 self.backend, lambda: self.engine.command("permissions"), self,
                 status_provider=provider, demo=self.demo)
@@ -1168,7 +1178,8 @@ def main():
         QTimer.singleShot(0, initial_paste)
     if not args.minimized:
         window.show()
-        if sys.platform == "darwin" and not args.demo and not window.backend.permissions():
+        # Fresh install: one guide for all three permissions, then a restart.
+        if sys.platform == "darwin" and not args.demo and not window.permissions_ready():
             QTimer.singleShot(0, window.check_permissions)
     return app.exec()
 

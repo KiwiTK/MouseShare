@@ -13,6 +13,7 @@ from mouseshare.ui import apply_theme
 class Backend:
     def __init__(self):
         self.grants = {"accessibility": False, "input_monitoring": False}
+        self.screen = False
         self.requests = []
         self.running = False
 
@@ -31,7 +32,8 @@ def guide():
     app = QApplication.instance() or QApplication([])
     apply_theme(app)
     backend, retries = Backend(), []
-    dialog = PermissionGuide(backend, lambda: retries.append(True), platform="darwin")
+    dialog = PermissionGuide(backend, lambda: retries.append(True), platform="darwin",
+                             status_provider=lambda: {**backend.grants, 'screen_capture': backend.screen})
     yield dialog, backend, retries
     dialog.close()
 
@@ -52,21 +54,51 @@ def test_native_request_only_for_selected_missing_permission_then_opens_specific
     assert urls[-1].endswith("?Privacy_Accessibility")
 
 
+def test_screen_capture_is_requested_from_the_unified_guide(guide, monkeypatch):
+    dialog, backend, _ = guide
+    prompts, urls = [], []
+    monkeypatch.setattr("mouseshare.permissions.request_screen_capture",
+                        lambda: prompts.append(True) or True)
+    monkeypatch.setattr("mouseshare.permissions.QDesktopServices.openUrl",
+                        lambda url: urls.append(url.toString()) or True)
+    assert "screen_capture" in dialog.rows
+    assert not dialog.restart_button.isHidden()
+    dialog.open_permission("screen_capture")
+    assert prompts == [True]
+    assert backend.requests == []  # no fourth, input-backend permission
+    assert urls[-1].endswith("?Privacy_ScreenCapture")
+    backend.screen = True
+    dialog.refresh()
+    assert "1 / 3" in dialog.summary.text()
+
+
 def test_polling_grants_restarts_listener_once_and_waits_for_actual_backend_readiness(guide):
     dialog, backend, retries = guide
     backend.grants["accessibility"] = True
     dialog.refresh()
-    assert "1 / 2" in dialog.summary.text()
+    assert "1 / 3" in dialog.summary.text()
     assert retries == []
     backend.grants["input_monitoring"] = True
     dialog.refresh()
     dialog.refresh()
+    # Screen recording is not an input-tap prerequisite, so the listener
+    # retries as soon as the two input permissions are present.
     assert retries == [True]
     assert dialog.done_button.text() == "稍后设置"
+    assert "2 / 3" in dialog.summary.text()
+    backend.screen = True
     backend.running = True
     dialog.refresh()
     assert dialog.done_button.text() == "完成"
-    assert "已就绪" in dialog.summary.text()
+    assert "三项权限已开启" in dialog.summary.text()
+
+
+def test_restart_button_quits_and_relaunches(guide, monkeypatch):
+    dialog, _, _ = guide
+    called = []
+    monkeypatch.setattr("mouseshare.permissions.restart_app", lambda: called.append(True) or True)
+    dialog.restart()
+    assert called == [True]
 
 
 def test_failed_settings_open_retains_exact_manual_path(guide, monkeypatch):

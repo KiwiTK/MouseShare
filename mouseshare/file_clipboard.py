@@ -1,6 +1,7 @@
 """On-demand file clipboard. A local paste intent authorizes exactly one transfer."""
 import os
 import shutil
+import sys
 import threading
 import time
 import uuid
@@ -13,7 +14,8 @@ from .clipboard import wayland_session
 from .config import data_dir
 from .engine import peer_id, supports
 from .i18n import exception_text, tr
-from .paste_target import activate_window_at_cursor, paste_files_at_cursor
+from .paste_target import (activate_window_at_cursor, deliver_to_desktop,
+                           finder_paste_pending, paste_files_at_cursor)
 
 # 按需粘贴的文件先落在隐藏中转目录，粘贴后立即清理，避免污染可见接收目录，
 # 也避免下一次粘贴因同名文件残留被自动加上（1）。
@@ -281,6 +283,10 @@ class FileClipboard(QObject):
         # 落进对应的资源管理器／应用；激活本身会改变焦点令牌，需同步快照。
         if activate_window_at_cursor():
             pending['focus'] = self.backend.focus_token()
+            if sys.platform == 'darwin':
+                # Raising a Finder window is asynchronous; sample the settled
+                # focus token before the 100 ms paste hop checks it.
+                QTimer.singleShot(40, lambda: pending.update(focus=self.backend.focus_token()))
         self.sync.copy_files(event['paths'])
         self._staged_sequence = self.sync.sequence()
         pending['sequence'] = self.sync.sequence()
@@ -288,6 +294,10 @@ class FileClipboard(QObject):
             if self.unchanged(pending):
                 self.backend.clipboard_shortcut('paste')
                 self.sync.status(tr('文件已送到目标窗口'))
+            elif sys.platform == 'darwin' and finder_paste_pending() and deliver_to_desktop(event['paths']):
+                # A Finder folder window asked for its own paste; if the
+                # synthetic chord was vetoed, never lose the received files.
+                self.sync.status(tr('文件已放到桌面（目标窗口未接受粘贴）'))
             else:
                 self.sync.status(tr('文件已复制到剪贴板，可在目标窗口手动粘贴'))
         QTimer.singleShot(100, paste)
