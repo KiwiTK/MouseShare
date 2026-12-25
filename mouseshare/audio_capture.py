@@ -22,6 +22,27 @@ class AudioCaptureError(Exception):
     pass
 
 
+def prepare_audio_thread():
+    """Initialise COM (multithreaded) for the calling worker thread on Windows.
+
+    `soundcard` calls CoInitializeEx once at import time, on whichever thread
+    imported it (usually the GUI thread). COM is per-thread, so the capture and
+    playback worker threads must initialise it themselves or WASAPI calls fail
+    with CO_E_NOTINITIALIZED. Safe to call repeatedly; S_OK / S_FALSE /
+    RPC_E_CHANGED_MODE are all fine.
+    """
+    if sys.platform != 'win32':
+        return
+    try:
+        import ctypes
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoInitializeEx(None, 0x0)  # COINIT_MULTITHREADED
+    except Exception:
+        pass
+
+
 def helper_path():
     path = Path(__file__).parent / 'assets' / 'audiocap'
     return str(path) if path.is_file() else None
@@ -139,6 +160,7 @@ class WindowsLoopbackCapture(CaptureBase):
 
     def _run(self):
         try:
+            prepare_audio_thread()
             import soundcard as sc
             speaker = sc.default_speaker()
             if speaker is None:
@@ -161,7 +183,7 @@ class MacScreenCapture(CaptureBase):
     def _error_text(self, code, detail):
         text = (detail or '').strip()
         if code == 2 or 'permission_denied' in text:
-            return tr('需要开启系统「屏幕录制」权限才能采集本机声音：请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，然后重新开启共享音频')
+            return tr('需要开启系统「屏幕录制」权限才能采集本机声音：请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，然后重新开启共享音频；若仍提示权限不足，请退出并重新打开 MouseShare')
         if code == 3 or 'no_display' in text:
             return tr('没有找到可用的显示器，无法通过 ScreenCaptureKit 采集系统声音')
         if 'stream_stopped' in text or 'start ' in text or 'shareable_content' in text or 'timeout' in text:

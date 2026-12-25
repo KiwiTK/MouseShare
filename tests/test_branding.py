@@ -214,3 +214,24 @@ def test_tray_icon_mask_and_sizes(app):
     assert mac_sizes and min(mac_sizes) >= 22
     assert 16 not in mac_sizes
     assert 16 in {s.width() for s in other.availableSizes()}
+
+
+# ----------------------------------------------------- shipped colour app icon
+def test_colour_icon_is_rendered_from_the_shipped_blue_master(app):
+    """Windows taskbar/tray/shortcut icons and the macOS Dock icon must come
+    from assets/app-icon.png (the blue redesign), not the old teal vector
+    fallback. A missing PNG in a Windows bundle silently reverts to teal."""
+    assert branding.APP_ICON_FILE.is_file()
+    image = branding.icon_image(256, template=False)
+    blue = teal = 0
+    for y in range(0, 256, 8):
+        for x in range(0, 256, 8):
+            pixel = image.pixel(x, y)
+            if ((pixel >> 24) & 0xFF) <= 128:
+                continue
+            red, green, blue_channel = (pixel >> 16) & 0xFF, (pixel >> 8) & 0xFF, pixel & 0xFF
+            if blue_channel > green + 20 and blue_channel > red + 40:
+                blue += 1
+            elif green > blue_channel:
+                teal += 1
+    assert blue > 100 and teal == 0, f'expected the blue master, got blue={blue} teal={teal}'

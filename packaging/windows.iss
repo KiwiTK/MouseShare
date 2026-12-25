@@ -1,5 +1,5 @@
 ﻿#define AppName "MouseShare"
-#define AppVersion "0.8.45"
+#define AppVersion "0.8.46"
 #define SourceDir "..\dist\MouseShare"
 
 [Setup]
@@ -49,8 +49,8 @@ Source: "..\docs\INSTALL-Windows.txt"; DestDir: "{app}"; DestName: "INSTALL.txt"
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\MouseShare"; Filename: "{app}\MouseShare.exe"
-Name: "{commondesktop}\MouseShare"; Filename: "{app}\MouseShare.exe"; Tasks: desktopicon
+Name: "{group}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare.ico"; IconIndex: 0
+Name: "{commondesktop}\MouseShare"; Filename: "{app}\MouseShare.exe"; IconFilename: "{app}\MouseShare.ico"; IconIndex: 0; Tasks: desktopicon
 Name: "{group}\卸载 MouseShare"; Filename: "{uninstallexe}"
 
 [Run]

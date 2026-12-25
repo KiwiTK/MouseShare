@@ -6,6 +6,7 @@ chunk is dropped so latency stays low instead of drifting behind.
 import threading
 from collections import deque
 
+from .audio_capture import prepare_audio_thread
 from .i18n import tr
 
 MAX_BUFFERED_CHUNKS = 10  # about 200 ms of 20 ms chunks
@@ -18,8 +19,9 @@ def player_blocksize(rate):
 
 
 class SpeakerPlayback:
-    def __init__(self, rate, channels):
+    def __init__(self, rate, channels, on_error=None):
         self.rate, self.channels = int(rate), int(channels)
+        self.on_error = on_error
         self.lock = threading.Lock()
         self.chunks = deque()
         self.stopped = threading.Event()
@@ -47,6 +49,7 @@ class SpeakerPlayback:
 
     def _run(self):
         try:
+            prepare_audio_thread()
             import numpy as np
             import soundcard as sc
             speaker = sc.default_speaker()
@@ -70,4 +73,10 @@ class SpeakerPlayback:
                     player.play(samples)
         except Exception as exc:
             if not self.stopped.is_set():
-                self.error = str(exc)
+                self.error = str(exc) or tr('音频播放组件出错')
+                callback = self.on_error
+                if callback is not None:
+                    try:
+                        callback(self.error)
+                    except Exception:
+                        pass

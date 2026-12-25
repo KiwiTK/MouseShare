@@ -365,3 +365,32 @@ def test_windows_loopback_microphone_prefers_same_speaker():
     sc = EmptySC()
     picked = loopback_microphone(sc, speaker)
     assert picked.fallback and sc.lookup == [speaker.name]
+
+
+def test_capture_error_is_shown_and_not_retried_until_user_retries(rig):
+    start_input(rig)
+    capture = rig.share.capture
+    capture.on_error('屏幕录制权限不足')
+    assert rig.share.capture is None
+    assert '屏幕录制权限不足' in rig.share.status()
+    rig.share.tick()
+    assert rig.share.capture is None, '失败后不应每两秒反复拉起采集'
+    assert '屏幕录制权限不足' in rig.share.status()
+    rig.share.set_local_role('input')
+    assert rig.share.capture is not None
+
+
+def test_playback_failure_replaces_playing_status(rig):
+    rig.share.set_enabled(True)
+    rig.share.set_local_role('output')
+    playback = FakePlayback(SAMPLE_RATE, CHANNELS)
+    playback.error = 'Error 0x800401f0'
+    rig.share.incoming = {B: playback}
+    assert rig.share.status() == 'Error 0x800401f0'
+    rig.share._playback_failed('没有找到默认扬声器，无法播放共享声音')
+    assert '没有找到默认扬声器' in rig.share.status()
+
+
+def test_prepare_audio_thread_is_safe_on_any_platform():
+    from mouseshare.audio_capture import prepare_audio_thread
+    prepare_audio_thread()

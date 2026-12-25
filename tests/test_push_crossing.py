@@ -123,3 +123,22 @@ def test_normalized_clamps_to_the_protocol_range():
     assert normalized((WIDTH, 540), dict(w=WIDTH, h=HEIGHT))[0] == 1.0
     assert normalized((0, 0), dict(w=WIDTH, h=HEIGHT)) == [0.0, 0.0]
     assert normalized((-5, -5), dict(w=WIDTH, h=HEIGHT)) == [0.0, 0.0]
+
+
+def test_held_left_button_blocks_crossing_until_a_file_drag_arms_it(tmp_path):
+    engine, now = setup(tmp_path)
+    engine.backend.buttons = {1}
+    for offset in (8, 4, 1):
+        move(engine, now, WIDTH - 1 - offset, 500, 4, 0)
+    assert engine.state == 'local', '普通按住左键不应跨屏'
+
+    engine.cross_drag = lambda: True
+    move(engine, now, WIDTH - 1, 500, 4, 0)
+    assert engine.state == 'pending'
+    assert engine.session.messages[-1]['type'] == 'enter'
+
+    engine2, now2 = setup(tmp_path)
+    engine2.cross_drag = lambda: True
+    engine2.backend.buttons = {1, 2}
+    move(engine2, now2, WIDTH - 1, 500, 8, 0)
+    assert engine2.state == 'local', '多键同时按下时仍不跨屏'

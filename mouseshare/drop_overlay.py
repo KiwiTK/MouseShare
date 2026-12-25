@@ -267,6 +267,26 @@ class EdgePortal(QObject):
         self.hide_sensors()
         return True
 
+    def cross_drag_armed(self):
+        """Engine predicate: a cross-screen file drag may cross while button 1 is held."""
+        return bool(self.cross_screen_mode() and self.active and self.drag_paths
+                    and not self.submitted and not self.previewing and self.session is not None)
+
+    def finish_local_drag(self):
+        """Release the source OS drag once the pointer has dropped on the peer.
+
+        The physical release is captured and forwarded to the other computer, so
+        the local drag loop never sees it. A tagged synthetic mouse-up ends it
+        without touching the remote pointer.
+        """
+        backend = getattr(self.window, 'backend', None)
+        button = getattr(backend, 'button', None)
+        if button is not None:
+            try:
+                button(1, False)
+            except Exception:
+                pass
+
     def deliver_cross_screen(self):
         self.submitted = True
         paths, session = self.drag_paths, self.session
@@ -316,10 +336,13 @@ class EdgePortal(QObject):
             if now >= self.preview_deadline:
                 self.cancel()
             return
-        # 跨屏拖放：拖着文件把指针推过边缘、真正进入另一台电脑后立刻投递，
-        # 不显示任何边缘提示，也不等在本地边缘松手。
+        held = 1 in self.window.backend.buttons or 1 in getattr(self.window.backend, 'injected_buttons', set())
+        # 跨屏拖放：拖着文件把指针推过边缘，指针真正进入另一台电脑后继续由
+        # 远端驱动；在远端松手时才把文件投递到当时的鼠标位置，不显示边缘提示。
         if self.active and self.drag_paths and not self.submitted and self._crossed():
-            self.deliver_cross_screen()
+            if not held:
+                self.finish_local_drag()
+                self.deliver_cross_screen()
             return
         if (not self.eligible() or self.active and (not self.valid_session(self.session)
                 or self.control_context != self.context())):
@@ -328,7 +351,17 @@ class EdgePortal(QObject):
             return
         if self.active and self.submitted:
             return  # The short completion timer owns dismissal after a drop.
-        held = 1 in self.window.backend.buttons or 1 in getattr(self.window.backend, 'injected_buttons', set())
+        if self.active and self.drag_paths:
+            # Not crossed yet: stay armed while the button is held; releasing
+            # before entering the other computer cancels the pending handoff.
+            if not held:
+                if self.released_at is None:
+                    self.released_at = now
+                elif now-self.released_at >= .18:
+                    self.cancel()
+            else:
+                self.released_at = None
+            return
         if self.active:
             if not held:
                 if self.released_at is None:

@@ -1,9 +1,9 @@
 """Shared artwork for the app, tray and packaged platform icons.
 
-The colour app/Dock/installer icon is the finished design in
+The colour app/Dock/taskbar/tray/installer icon is the finished design in
 assets/app-icon.png (one 1024 px master, smoothly downscaled for every size);
 the vector drawing below remains a fallback for installations without the
-asset. The macOS menu-bar icon is different: it is the user's own KIWI design,
+asset. Both Windows and macOS must bundle that PNG (smoke-tested). The macOS menu-bar icon is different: it is the user's own KIWI design,
 baked as one inline single-colour alpha mask per tray size (see
 _kiwi_tray_art.py) because a status item needs a template image, not the logo.
 """

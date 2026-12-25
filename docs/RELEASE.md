@@ -1,3 +1,15 @@
+MouseShare v0.8.46 · 修复 Windows 图标、跨屏拖放、顶栏遮挡与共享扬声器无声 / Fix Windows icons, cross-screen drag, header clipping and silent speaker sharing
+
+- **Windows 图标**：桌面快捷方式改用安装目录里新生成的 `MouseShare.ico`（避免 Windows 图标缓存沿用旧图标）；启动时设置固定 AppUserModelID，让任务栏按新身份取图标；运行时窗口/托盘图标与构建 .ico 都来自 `assets/app-icon.png`，构建缺少母版直接失败，smoke test 也会检查该资源在包内；桌面上旧的快捷方式若仍显示旧图标，重新安装 0.8.46 即可刷新。
+- **跨屏拖拽**：此前引擎规定「按住任意鼠标键不跨屏」，而拖文件时左键一直按着，所以指针根本进不了第二台电脑。现在文件拖拽武装后允许左键按住的跨屏交接；指针进入另一台电脑后继续移动，在远端松手才把文件投递并粘贴到当时的鼠标位置，同时结束本机的拖拽。
+- **顶栏遮挡**：窗口最小宽度改为按顶栏实际内容动态计算（默认 680，最低不小于 660），不再把 `MouseShare`、页签和「权限已就绪」挤到文字截断。
+- **共享扬声器无声**：Windows 上 `soundcard` 只在导入它的线程初始化 COM，播放/采集工作线程未初始化 COM 导致 WASAPI 调用失败且错误被吞掉。现在每个音频工作线程自行 `CoInitializeEx`；播放失败会显示在「共享音频」状态里，发送端被拒绝也会显示原因，采集失败后不再每两秒盲目重试（切换角色/开关可重试）。macOS 采集权限说明补充「授权后若仍失败请重启 MouseShare」。
+- 验证：新增/更新单测覆盖拖拽跨屏条件、远端松手投递、播放错误展示、采集错误不盲重试、图标母版颜色；全量 462 passed / 30 skipped，ruff 全绿。Windows 实测需重新安装 0.8.46 后确认图标与出声；macOS 需重新授权「屏幕录制」（重建后签名变化）。
+
+**English** — Windows shortcuts now point at a freshly built `MouseShare.ico` shipped beside the exe and the process sets an explicit AppUserModelID so the taskbar picks the new icon; runtime window/tray icons and the build-time .ico both come from `assets/app-icon.png`, the build fails if the master is missing and the smoke test verifies the bundled asset. Cross-screen file drag: edge crossing used to be vetoed while any mouse button was held, so a native file drag could never enter the second computer; a cross-screen drag now bypasses that veto, keeps moving the remote cursor, and delivers/pastes the files at the release position on the peer while ending the local drag. The header's minimum width is computed from its real content (default 680, never below 660) so labels no longer clip. Speaker sharing: on Windows `soundcard` initialised COM only on its importing thread; playback/capture worker threads now call CoInitializeEx themselves, playback errors surface in the audio status, sender refusal reasons are shown, and capture failures are not blindly retried every two seconds. 462 passed / 30 skipped, ruff clean; reinstall 0.8.46 on Windows and re-grant Screen Recording on macOS to verify.
+
+---
+
 MouseShare v0.8.45 · 共享扬声器：把一台电脑的系统声音实时送到另一台电脑播放 / Shared speaker: stream one computer's system sound to another
 
 - 侧栏「共享音频」现在真正传输声音（此前只有角色控制面）：一台电脑把「本机角色」设为**扬声器源**，另一台设为**扬声器端**，两端都打开「开启共享音频」，源电脑正在播放的系统声音就会实时送到扬声器端播放。角色与开关通过既有控制连接同步，任意一端修改都会生效。

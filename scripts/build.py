@@ -28,8 +28,10 @@ def make_icons():
     ASSETS.mkdir(parents=True, exist_ok=True)
     # One source of artwork for the running app and all installer formats.
     sys.path.insert(0, str(ROOT))
-    from mouseshare.branding import icon_image
-    # Render every size from the vector source; small sizes use simplified artwork.
+    from mouseshare.branding import APP_ICON_FILE, icon_image
+    if not APP_ICON_FILE.is_file():
+        raise RuntimeError(f"missing icon master: {APP_ICON_FILE}")
+    # Every platform icon (.icns/.ico/PNG) is rendered from the shipped master.
     images = {}
     for size in [16, 24, 32, 48, 64, 128, 256, 512, 1024]:
         images[size] = ASSETS / f"icon-{size}.png"
@@ -211,7 +213,7 @@ def main():
         import plistlib
         info = bundle / "Contents/Info.plist"
         content = plistlib.loads(info.read_bytes())
-        content.update({"CFBundleShortVersionString": "0.8.45", "CFBundleVersion": "52",
+        content.update({"CFBundleShortVersionString": "0.8.46", "CFBundleVersion": "52",
                         "LSMinimumSystemVersion": "13.0",
                         "CFBundleDevelopmentRegion": "en",
                         "CFBundleLocalizations": ["en", "zh-Hans"],
@@ -244,10 +246,13 @@ def main():
         shutil.copytree(bundle, stage / bundle.name, symlinks=True)
         (stage / "Applications").symlink_to("/Applications")
         shutil.copyfile(ROOT / "docs/INSTALL-macOS.txt", stage / "INSTALL.txt")
-        target = DIST / f"MouseShare-0.8.45-macOS-{platform.machine()}.dmg"
+        target = DIST / f"MouseShare-0.8.46-macOS-{platform.machine()}.dmg"
         create_dmg(stage, target)
     elif sys.platform == "win32":
         licenses(DIST / "MouseShare/licenses")
+        # Ship the generated .ico so shortcuts can point at a freshly written
+        # icon file (busts the Windows shell icon cache on upgrades).
+        shutil.copyfile(ASSETS / "MouseShare.ico", DIST / "MouseShare/MouseShare.ico")
         log("building the lock-screen service helper")
         run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--console",
             "--name", "MouseShareService", "--noupx", "--exclude-module", "tkinter",
@@ -266,7 +271,7 @@ def main():
         compiler = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
         run(compiler, ROOT / "packaging/windows.iss", timeout=600)
         shutil.copyfile(ROOT / "docs/INSTALL-Windows.txt", DIST / "MouseShare/INSTALL.txt")
-        shutil.make_archive(str(DIST / "MouseShare-0.8.45-Windows-x64-portable"), "zip",
+        shutil.make_archive(str(DIST / "MouseShare-0.8.46-Windows-x64-portable"), "zip",
                             DIST, "MouseShare")
     elif sys.platform.startswith("linux"):
         licenses(DIST / "MouseShare/licenses")
@@ -275,7 +280,7 @@ def main():
         run(DIST / "MouseShare/MouseShare", "--drop-smoke-test", timeout=300)
         sys.path.insert(0, str(ROOT / "packaging"))
         from linux import build_linux
-        build_linux(ROOT, DIST, "0.8.45")
+        build_linux(ROOT, DIST, "0.8.46")
     else:
         raise RuntimeError("Unsupported build platform")
 
