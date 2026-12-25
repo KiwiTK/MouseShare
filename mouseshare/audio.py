@@ -33,7 +33,7 @@ ROLE_LABELS = {
     'local': tr('本机 · 声音只留在本机'),
 }
 MAX_AUDIO_CHUNK = 65536
-PERMISSION_TEXT = tr('需要开启系统「屏幕录制」权限才能采集本机声音：请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，然后重新开启共享音频')
+PERMISSION_TEXT = tr('需要开启系统「屏幕录制」权限才能采集本机声音：请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 MouseShare，然后重新开启共享音频；若仍提示权限不足，请退出并重新打开 MouseShare')
 
 
 def valid_role(value):
@@ -66,7 +66,7 @@ class AudioShare(QObject):
         self.capture_error = ''
         self.playback_error = ''
         self.capture_factory = create_capture
-        self.playback_factory = lambda rate, channels: SpeakerPlayback(rate, channels)
+        self.playback_factory = lambda rate, channels: SpeakerPlayback(rate, channels, self._playback_failed)
         sharing = getattr(window, 'sharing', None)
         if sharing is not None:
             sharing.audio_incoming = self.receive_stream
@@ -94,19 +94,16 @@ class AudioShare(QObject):
 
     def set_enabled(self, value):
         self.settings.set(audio_sharing=bool(value))
-        if not value:
-            self.capture_error = ''
-            self.playback_error = ''
+        self.capture_error = ''
+        self.playback_error = ''
         self.announce()
         self.reconcile()
 
     def set_local_role(self, role):
         if not valid_role(role):
             return
-        if role != 'input':
-            self.capture_error = ''
-        if role != 'output':
-            self.playback_error = ''
+        self.capture_error = ''
+        self.playback_error = ''
         self.local_role = role
         self.settings.set(audio_role=role)
         self.announce()
@@ -183,7 +180,7 @@ class AudioShare(QObject):
                     self.senders[key] = sender
                     sender.start()
             want_capture = bool(desired)
-            if want_capture and self.capture is None:
+            if want_capture and self.capture is None and not self.capture_error:
                 self._start_capture()
             elif not want_capture and self.capture is not None:
                 self._stop_capture()
@@ -225,6 +222,10 @@ class AudioShare(QObject):
         self.capture_error = message or tr('系统声音采集已停止')
         with self.lock:
             self.capture = None
+        self.changed.emit()
+
+    def _playback_failed(self, message):
+        self.playback_error = message or tr('播放共享声音失败')
         self.changed.emit()
 
     # ---- receiver side (this computer is the speaker sink) -----------------
@@ -290,7 +291,7 @@ class AudioShare(QObject):
             stale = [key for key, sender in self.senders.items()
                      if key not in desired or sender.session is not desired[key]]
             missing = [key for key in desired if key not in self.senders]
-            needs_capture = bool(desired) and self.capture is None
+            needs_capture = bool(desired) and self.capture is None and not self.capture_error
             loose_playback = (self.local_role != 'output' or not self.enabled) and bool(self.incoming)
         if stale or missing or needs_capture or loose_playback:
             self.reconcile()
@@ -318,6 +319,9 @@ class AudioShare(QObject):
                 names = '、'.join(getattr(s.session, 'peer_name', '') or tr('对方电脑') for s in active)
                 return tr('正在把本机系统声音发送到 {p0}', p0=names)
             targets = [key for key, value in self.peer_roles.items() if value == 'output']
+            refused = [s.detail for s in senders if s.state == 'refused' and s.detail]
+            if refused:
+                return tr('无法发送到扬声器端：{p0}', p0=refused[0])
             if senders:
                 return tr('正在连接扬声器端…')
             if targets and all(self.peer_enabled.get(key) is False for key in targets):
@@ -326,6 +330,11 @@ class AudioShare(QObject):
         ok, reason = playback_supported()
         if not ok:
             return reason
+        if not self.playback_error:
+            for playback in list(self.incoming.values()):
+                if getattr(playback, 'error', None):
+                    self.playback_error = playback.error
+                    break
         if self.playback_error:
             return self.playback_error
         if self.incoming:

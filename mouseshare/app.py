@@ -149,8 +149,8 @@ class MainWindow(QMainWindow):
         self.audio_share = AudioShare(self)
         self.setWindowTitle(f"MouseShare · {__version__}")
         self.setWindowIcon(app_icon())
-        self.resize(600, 500)
-        self.setMinimumSize(560, 430)
+        self.resize(680, 520)
+        self.setMinimumSize(660, 430)
         self.build_ui()
         self.bind_settings_feedback()
         self.build_tray()
@@ -158,6 +158,7 @@ class MainWindow(QMainWindow):
             self.sharing, settings, self.share_panel.status.setText, self)
         self.file_clipboard = None if demo else FileClipboard(self)
         self.edge_portal = EdgePortal(self)
+        self.engine.cross_drag = self.edge_portal.cross_drag_armed
         self.cross_drop = None if demo else CrossScreenDrop(self)
         self.refresh_layout_devices()
         self.linux_session = None
@@ -190,6 +191,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(shell)
         tabbar = QFrame()
         tabbar.setObjectName("tabbar")
+        self.tabbar = tabbar
         bar = QHBoxLayout(tabbar)
         bar.setContentsMargins(10, 4, 10, 4)
         bar.setSpacing(2)
@@ -242,6 +244,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.layout_editor)
         layout.addStretch()
         self.stack.currentChanged.connect(lambda i: self.nav_group.button(i).setChecked(True))
+        # Never squeeze the tabs, brand or permission button: grow the window
+        # to whatever the top bar needs (and keep it that wide on resize).
+        required = max(660, self.tabbar.minimumSizeHint().width())
+        self.setMinimumWidth(required)
+        if self.width() < required:
+            self.resize(required, self.height())
 
     def engine_event(self, event):
         if self.closed:
@@ -1007,6 +1015,7 @@ def main():
     parser.add_argument('--paste-to', help='Receive offered files into this existing local folder')
     parser.add_argument('--config-dir', help='Override the per-user config directory (used by the pre-logon service spawn)')
     parser.add_argument('--diagnostics', action='store_true', help='Write local input health counts without key values')
+    parser.add_argument('--audio-probe', help='Capture system audio for 3 seconds and write a JSON report to this path')
     args = parser.parse_args()
     if args.config_dir:
         # Must land before any Settings/Identity construction resolves data_dir().
@@ -1016,6 +1025,12 @@ def main():
             ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         except (AttributeError, OSError):
             pass
+        try:
+            # A stable AppUserModelID gives the taskbar a fresh identity for
+            # this design instead of inheriting the old cached exe icon.
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("io.github.makesail.mouseshare")
+        except (AttributeError, OSError):
+            pass
     app = QApplication(sys.argv[:1])
     app.setApplicationName("MouseShare")
     app.setOrganizationName("makeSail")
@@ -1023,6 +1038,38 @@ def main():
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     apply_theme(app)
+    if args.audio_probe:
+        import json
+        import time as _time
+        from array import array
+        from pathlib import Path
+        from .audio_capture import (capture_supported, create_capture, helper_path,
+                                    screen_capture_allowed)
+        result = dict(platform=sys.platform, version=__version__, helper=helper_path(),
+                      supported=capture_supported(), allowed=screen_capture_allowed(),
+                      chunks=0, peak=0, errors=[])
+        capture = None
+        ok, _reason = result['supported']
+        if ok and (sys.platform != 'darwin' or result['allowed']):
+            def on_chunk(pcm):
+                result['chunks'] += 1
+                if result['chunks'] % 10 == 1:
+                    samples = array('h')
+                    samples.frombytes(pcm)
+                    if samples:
+                        result['peak'] = max(result['peak'], max(samples), -min(samples))
+            try:
+                capture = create_capture(on_chunk, lambda message: result['errors'].append(message))
+                capture.start()
+            except Exception as exc:
+                result['errors'].append(str(exc))
+        deadline = _time.monotonic() + 3.0
+        while capture is not None and _time.monotonic() < deadline and not result['errors']:
+            _time.sleep(0.05)
+        if capture is not None:
+            capture.stop()
+        Path(args.audio_probe).write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+        return 0
     if args.smoke_test:
         import tempfile
         from pathlib import Path
@@ -1033,6 +1080,8 @@ def main():
             assert backend.bounds()[2] > 0
             assert isinstance(backend.permissions(), bool)
         assert tr('共享设置') == '共享设置'
+        from .branding import APP_ICON_FILE
+        assert APP_ICON_FILE.is_file(), 'app icon artwork missing from the bundle'
         if sys.platform in ('darwin', 'win32'):
             from .audio_capture import capture_supported, playback_supported
             ok, reason = playback_supported()

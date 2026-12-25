@@ -67,6 +67,11 @@ class Engine:
         self.auto_paused_at = 0.0
         self.last_failure = ''
         self.route_edge = None
+        # Optional predicate set by the window: True while the user is dragging
+        # files toward another computer. A native file drag holds the left
+        # button, which normally vetoes edge crossing; this lets the drag (not
+        # an ordinary held click) carry the pointer across.
+        self.cross_drag = None
         self.input_epoch = 0
         self.last_position = self.remote_position = (0, 0)
         self.remote_pending = [0.0, 0.0]
@@ -608,7 +613,10 @@ class Engine:
                               + (f" CAND={[(c[0][:8], c[1]) for c in candidates]}" if candidates else ""))
             target = candidates[0] if len(candidates) == 1 else None
             self.edge_target = target
-            if target and self.available and not self.backend.keys and not self.backend.buttons:
+            drag_crossing = (bool(self.backend.buttons == {1}) and self.cross_drag is not None
+                             and bool(self.cross_drag()))
+            if target and self.available and not self.backend.keys and (
+                    not self.backend.buttons or drag_crossing):
                 key, side, source_ratio, target_ratio, target_point, source_point = target
                 session = self.sessions.get(key) or (self.session if key == peer_id(self.session) else None)
                 if session:
