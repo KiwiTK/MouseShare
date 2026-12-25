@@ -107,7 +107,11 @@ def valid_input(message):
         names = message.get('names')
         return (token('drop') and type(message.get('count')) is int and 1 <= message['count'] <= 4096
                 and isinstance(names, list) and 1 <= len(names) <= 12
-                and all(isinstance(n, str) and 1 <= len(n) <= 255 and not any(ord(c)<32 for c in n) for n in names))
+                and all(isinstance(n, str) and 1 <= len(n) <= 255 and not any(ord(c)<32 for c in n) for n in names)
+                # oink's DragKey: the exact offer this drop consumes. Without
+                # it a receiver with several peers picks "the newest offer",
+                # which on the hub is often a copy made by a different machine.
+                and ('offer' not in message or token('offer')))
     if kind in {'drag_release', 'drag_cancel'}:
         return token('drop')
     if kind == 'audio_role':

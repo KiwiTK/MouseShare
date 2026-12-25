@@ -285,10 +285,11 @@ class MainWindow(QMainWindow):
         if self.engine.paused or self.engine.system_blocked:
             return False
         if kind == 'files':
-            # Dropping onto the edge still targets the peer under the cursor.
-            session = self.network.session
-            return bool(session and session.connected
-                        and "sharing-v1" in getattr(session, "peer_features", []))
+            # Files can be dragged to or from *any* connected peer, not just
+            # the one currently selected in the device list. On a hub with
+            # several peers this used to gate every drop on network.session,
+            # while clipboard was already fan-out aware.
+            return bool(self.sharing.clipboard_peers())
         # Clipboard is fanned out to every peer, so one disconnected/legacy
         # session must not disable sharing with the others.
         return bool(self.sharing.clipboard_peers())

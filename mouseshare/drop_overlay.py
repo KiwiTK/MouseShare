@@ -357,11 +357,16 @@ class EdgePortal(QObject):
             if control and control.allowed():
                 # Reuse the on-demand paste path, but publish the offer as the
                 # drag crosses (oink's Announced/Offered) so the receiver can
-                # request bytes the instant the button is released.
-                control.offer_files(paths)
+                # request bytes the instant the button is released. The offer is
+                # *targeted*: a hub with several peers otherwise keeps a stale
+                # offer from another machine and claims the wrong one.
+                offer_id = control.offer_files(paths, sessions=[session])
                 session.send(dict(type='drag_release', drop=self.drag_token))
-                session.send(dict(type='drag_drop', drop=self.drag_token,
-                                   count=len(paths), names=names))
+                drop = dict(type='drag_drop', drop=self.drag_token,
+                            count=len(paths), names=names)
+                if offer_id:
+                    drop['offer'] = offer_id
+                session.send(drop)
                 self.window.share_panel.status.setText(
                     tr('已拖到 {p0}，正在投放到鼠标位置', p0=session.peer_name))
             else:

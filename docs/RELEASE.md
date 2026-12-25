@@ -1,3 +1,13 @@
+MouseShare v0.8.50 · 跨屏拖拽反向修复（主 Win 作为接收端）/ Fix drag & drop toward the hub machine
+
+- **副设备 → 主 Win 拖不过去（本次核心）**：0.8.49 的拖拽在「主 Win 作源端」双向成功、但任何副设备往主 Win 拖都没有效果。根因在 hub 的多会话环境：源端 `deliver_cross_screen()` 用 `offer_files()` **广播**文件 offer，接收端 `CrossScreenDrop` 只调 `control.action('paste')`，由 `choose_offer()` 挑「时间戳最新的 offer」。副设备只有一个对端（主 Win），永远选中正确的；主 Win 有多个对端，剪贴板复制粘贴会持续留下别的设备的 offer，于是 `file_request` 发给了错误的机器，拖放源收不到请求，文件自然不出现。同时 `sharing_allowed('files')` 仍按旧的 `network.session`（单个选中对端）判定，而剪贴板早已改为全 peer 判定。
+- 按 oink 的 `DragKey` 思路改为精确投递：`offer_files(paths, sessions=[目标])` 只向拖拽目标发布 offer 并返回 offer id；`drag_drop` 帧携带该 id（协议校验为 32 位 hex，可选以兼容旧端）；接收端记住 `drag_enter` 的源 session 与 offer id，60 ms 的粘贴跳板按 `action('paste', offer=..., session=...)` 精确 claim，找不到精确 id 时至少限定在同一台源机内挑选。`sharing_allowed('files')` 改为 `clipboard_peers()` 全 peer 判定。
+- 验证：新增精确 offer 绑定、定向发布、多 peer 接收端、释放帧先于 drop 帧到达、协议畸形 offer 等测试；全量 494 passed / 30 skipped，ruff 全绿。复制粘贴（双向）与共享扬声器已实测通过；共享麦克风按计划在扬声器稳定、拖拽确认后实现。
+
+**English** — Drag & drop toward the hub: 0.8.49 worked when the main Windows PC was the source but failed for every drag from a secondary machine. The source broadcast its file offer and the receiver claimed "the newest offer"; a hub with several peers keeps live offers from other machines, so the file request went to the wrong peer. `sharing_allowed('files')` also still used the legacy single `network.session` check. Now the offer is targeted at the drag destination, `drag_drop` carries its exact id (oink's DragKey), and the receiver claims that offer from the announcing session; the files capability is peer-wide like clipboard. 494 passed / 30 skipped, ruff clean.
+
+---
+
 MouseShare v0.8.49 · 按 oink 重构跨屏拖拽（预览 + 显式松手 + 落点投递）、Windows 图标缓存彻底失效 / oink-style cross-screen drag with a live preview and explicit release, versioned Windows icons
 
 - **跨屏拖拽（本次核心）**：0.8.48 用 `QApplication.mouseButtons()` 修好了感应带，但 Windows OLE 拖拽期间 Qt 一直报告左键按下，40 ms 定时器因此永远等不到「松手」，状态栏停在「已进入 XXX，松手即投递」，本机拖拽样式也不消失。参照 oink 的 `DndPreview` / `DndSourceButton` / `PrepareDrop` 设计重写为协议级状态机：指针跨屏时源端发 `drag_enter`，**对端立刻显示跟随光标的半透明拖拽预览卡片**（鼠标穿透，不影响落点）；物理左键释放由 `Engine.physical()` 经 `auxiliary` 发出显式 `drag_release` 事件，源端再发 `drag_release` + `drag_drop` 控制帧并按需提供文件；对端收到后取回字节并粘贴/直投到当时鼠标位置。取消时发 `drag_cancel` 收起预览。源端在投递时注入合成 mouse-up 结束本地 OLE 拖拽，回到原屏不再残留拖拽样式。

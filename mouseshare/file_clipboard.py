@@ -62,9 +62,9 @@ class FileClipboard(QObject):
             return session.send(message)
         return False
 
-    def clear_local(self):
+    def clear_local(self, sessions=None):
         if self.local:
-            for session in self.sessions():
+            for session in (self.sessions() if sessions is None else sessions):
                 self.send(session, dict(type='file_clear', offer=self.local['id']))
         self.local = None
 
@@ -73,29 +73,36 @@ class FileClipboard(QObject):
         for offer in self.offers.values():
             offer['eligible'] = False
 
-    def offer_files(self, paths):
+    def offer_files(self, paths, sessions=None):
+        """Publish paths as an on-demand offer and return its id.
+
+        ``sessions`` narrows the offer to one peer for a cross-screen drag. A
+        broadcast offer on a hub with several peers leaves stale offers in the
+        receiver's table, so the drop must name the exact offer it consumes.
+        """
         if not self.allowed():
-            return
+            return ''
         paths = [str(Path(p).absolute()) for p in paths]
         if not paths or len(paths) > 4096:
             raise ValueError(tr('每次最多复制 4096 个文件或文件夹'))
         names = [Path(p).name for p in paths[:12]]
         if any(not name or len(name) > 255 or any(ord(c) < 32 for c in name) for name in names):
             raise ValueError(tr('文件名无法共享'))
-        self.clear_local()
+        peers = self.sessions() if sessions is None else [s for s in sessions if s is not None]
+        self.clear_local(peers)
         self.local = dict(id=uuid.uuid4().hex, paths=paths, sequence=self.sync.sequence(), names=names)
         self.sync.last_sequence = self.sync.sequence_provider()
         self.sync.active = True
         message = dict(type='file_offer', offer=self.local['id'], count=len(paths), names=names)
-        peers = self.sessions()
         for session in peers:
             self.send(session, message)
         # Older clients retain the explicit receive workflow.
         selected = self.window.network.session
-        if selected and selected.connected and not supports(selected, 'file-offer-v1'):
+        if sessions is None and selected and selected.connected and not supports(selected, 'file-offer-v1'):
             self.service.send_files(paths, clipboard=True)
         self.sync.status(tr('文件已共享：在目标窗口按 Ctrl+Alt+V 接收并粘贴'))
         self.tick()
+        return self.local['id']
 
     def handle_event(self, event):
         kind = event['type']
@@ -140,10 +147,12 @@ class FileClipboard(QObject):
                     self.sync.status(message['message'])
         self.tick()
 
-    def choose_offer(self, native=False):
-        values = [offer for key, offer in self.offers.items()
-                  if self.window.network.peer_session(key) is offer['session']
-                  and (not native or offer['eligible'] and offer['sequence'] == self.sync.sequence())]
+    def choose_offer(self, native=False, *, offer=None, session=None):
+        values = [value for key, value in self.offers.items()
+                  if self.window.network.peer_session(key) is value['session']
+                  and (session is None or value['session'] is session)
+                  and (offer is None or value['id'] == offer)
+                  and (not native or value['eligible'] and value['sequence'] == self.sync.sequence())]
         return max(values, key=lambda o: o['stamp'], default=None)
 
     def context(self):
@@ -160,7 +169,8 @@ class FileClipboard(QObject):
                 and pending['activity'] == self.engine.activity_counter
                 and pending['sequence'] == self.sync.sequence() and pending['context'] == self.context())
 
-    def action(self, action, destination=None):
+    def action(self, action, destination=None, *, offer=None, session=None):
+        """Paste, optionally bound to an exact offer/source session (DragKey)."""
         if not self.allowed():
             return
         if destination is not None:
@@ -175,7 +185,12 @@ class FileClipboard(QObject):
             self.backend.clipboard_shortcut('copy')
             self.copy_wait = (before, time.monotonic()+1.5, self.backend.focus_token())
             return
-        offer = self.choose_offer()
+        chosen = self.choose_offer(offer=offer or None, session=session)
+        if chosen is None and session is not None:
+            # An older peer may not send the offer id; at least keep the claim
+            # on the machine that actually announced the drag.
+            chosen = self.choose_offer(session=session)
+        offer = chosen
         if not offer:
             if destination is not None:
                 self.sync.status(tr('请先在另一台电脑复制文件'))

@@ -358,3 +358,50 @@ def test_copy_into_avoids_overwriting_and_numbers_conflicts(tmp_path):
     assert (destination / 'demo (1).txt').read_text() == 'incoming'
     assert (destination / 'folder' / 'inner.txt').read_text() == 'inner'
     assert len(copied) == 2
+
+
+def _second_peer(hub):
+    control, peer, calls, messages, sequence, _, _ = hub
+    other_messages = []
+    other = SimpleNamespace(peer_id='c'*64, connected=True,
+                             peer_features=['sharing-v1', 'file-offer-v1'],
+                             peer_name='Other',
+                             send=lambda m: other_messages.append(m) or True)
+    control.window.network.sessions[other.peer_id] = other
+    control.window.network.peer_session = lambda key: {peer.peer_id: peer,
+                                                       other.peer_id: other}.get(key)
+    return other, other_messages
+
+
+def test_exact_offer_claim_ignores_a_newer_offer_from_another_peer(hub):
+    """A hub receiving a drag must request bytes from the dragging machine."""
+    control, peer, calls, messages, sequence, _, _ = hub
+    other, _ = _second_peer(hub)
+    control.receive(peer, dict(type='file_offer', offer='a'*32, names=['a.txt'], count=1))
+    control.receive(other, dict(type='file_offer', offer='b'*32, names=['b.txt'], count=1))
+    assert control.choose_offer()['id'] == 'b'*32
+    control.action('paste', offer='a'*32, session=peer)
+    request = next(m for m in messages if m['type'] == 'file_request')
+    assert request['offer'] == 'a'*32
+    assert control.claim(peer.peer_id, 'a'*32, request['request'])
+    assert not control.claim(other.peer_id, 'a'*32, request['request'])
+
+
+def test_session_bound_paste_stays_on_the_announcing_peer(hub):
+    control, peer, calls, messages, sequence, _, _ = hub
+    other, other_messages = _second_peer(hub)
+    control.receive(peer, dict(type='file_offer', offer='a'*32, names=['a.txt'], count=1))
+    control.receive(other, dict(type='file_offer', offer='b'*32, names=['b.txt'], count=1))
+    control.action('paste', session=peer)
+    request = next(m for m in messages if m['type'] == 'file_request')
+    assert request['offer'] == 'a'*32
+    assert not [m for m in other_messages if m['type'] == 'file_request']
+
+
+def test_targeted_offer_notifies_only_the_drag_destination(hub, tmp_path):
+    control, peer, calls, messages, sequence, _, _ = hub
+    other, other_messages = _second_peer(hub)
+    offer_id = control.offer_files([tmp_path/'demo.txt'], sessions=[peer])
+    assert offer_id == control.local['id']
+    assert [m['type'] for m in messages if m['type'] == 'file_offer'] == ['file_offer']
+    assert not [m for m in other_messages if m['type'] == 'file_offer']

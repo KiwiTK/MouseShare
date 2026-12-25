@@ -20,7 +20,7 @@ def rig(tmp_path, monkeypatch):
     window = QWidget()
     window.settings = Settings(tmp_path)
     window.settings.set(edge_drop=False)
-    offers, messages, sends, actions = [], [], [], []
+    offers, messages, sends, actions, pastes = [], [], [], [], []
     peer = SimpleNamespace(peer_id=B, peer_name='Windows 台式机', connected=True,
                            peer_features=['sharing-v1'],
                            send=lambda m: messages.append(m) or True)
@@ -35,8 +35,8 @@ def rig(tmp_path, monkeypatch):
                                      send_files=lambda paths, **kw: sends.append((paths, kw)))
     window.share_panel = SimpleNamespace(status=QLabel())
     control = SimpleNamespace(allowed=lambda: True,
-                              offer_files=lambda paths: offers.append(paths),
-                              action=lambda *a: actions.append(a))
+                              offer_files=lambda paths, sessions=None: offers.append(paths) or 'f'*32,
+                              action=lambda *a, **kw: (actions.append(a), pastes.append(kw)))
     window.file_clipboard = control
     portal = EdgePortal(window)
     portal.timer.stop()
@@ -44,7 +44,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr('mouseshare.cross_drop.QTimer.singleShot',
                         lambda ms, fn: actions.append(('timer', fn)))
     yield SimpleNamespace(portal=portal, window=window, peer=peer, offers=offers,
-                          messages=messages, sends=sends, actions=actions,
+                          messages=messages, sends=sends, actions=actions, pastes=pastes,
                           receiver=receiver, app=app)
     portal.close()
     window.close()
@@ -258,3 +258,56 @@ def test_drag_cancel_hides_preview_without_pasting(rig):
 ])
 def test_protocol_validates_new_drag_frames(message):
     assert not valid_input(message)
+
+
+def test_drop_carries_the_exact_offer_and_offers_only_to_the_target(rig):
+    """oink's DragKey: a hub must never claim a different peer's offer."""
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    window.engine.state, window.engine.session = 'sending', rig.peer
+    portal.handle_event(dict(type='drag_release'))
+    drop = next(m for m in rig.messages if m['type'] == 'drag_drop')
+    assert drop['offer'] == 'f' * 32 and valid_input(drop)
+    assert rig.offers == [['/tmp/photo.png']]
+
+
+def test_offer_is_targeted_at_the_drag_destination(rig):
+    portal, window = rig.portal, rig.window
+    assert portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    window.engine.state, window.engine.session = 'sending', rig.peer
+    targeted = []
+    window.file_clipboard.offer_files = lambda paths, sessions=None: targeted.append(sessions)
+    portal.handle_event(dict(type='drag_release'))
+    assert targeted == [[rig.peer]]
+
+
+def test_receiver_binds_the_paste_to_the_announcing_peer(rig):
+    other = SimpleNamespace(peer_id='c'*64, connected=True)
+    enter = dict(type='drag_enter', drop='d'*32, count=1, names=['photo.png'])
+    release = dict(type='drag_release', drop='d'*32)
+    drop = dict(type='drag_drop', drop='d'*32, offer='f'*32, count=1, names=['photo.png'])
+    for message in (enter, release, drop):
+        rig.receiver.handle_event(dict(type='control_message', session=other, message=message))
+    timers = [a for a in rig.actions if a and a[0] == 'timer']
+    assert len(timers) == 1
+    timers[0][1]()
+    assert rig.pastes and rig.pastes[-1]['offer'] == 'f'*32
+    assert rig.pastes[-1]['session'] is other
+
+
+def test_release_before_drop_still_uses_the_offer_that_arrives_in_the_hop(rig):
+    enter = dict(type='drag_enter', drop='d'*32, count=1, names=['photo.png'])
+    release = dict(type='drag_release', drop='d'*32)
+    drop = dict(type='drag_drop', drop='d'*32, offer='a'*32, count=1, names=['photo.png'])
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=enter))
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=release))
+    # drag_drop lands within the 60 ms paste hop, after the release frame.
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=drop))
+    timers = [a for a in rig.actions if a and a[0] == 'timer']
+    timers[0][1]()
+    assert rig.pastes[-1]['offer'] == 'a'*32
+
+
+def test_protocol_rejects_a_malformed_offer_on_the_drop_frame():
+    assert not valid_input(dict(type='drag_drop', drop='d'*32, offer='nope',
+                                count=1, names=['photo.png']))
