@@ -148,17 +148,22 @@ def test_sharing_preferences_apply_without_touching_pairing_and_form(window, app
     assert panel.isVisible() and panel.directory.isReadOnly()
 
 
-def test_transfer_history_keeps_completed_metadata_and_clear_preserves_files(window, app, tmp_path):
+def test_completed_transfer_leaves_no_history_and_no_manual_clear(window, app, tmp_path):
     path = tmp_path / 'received.txt'
     path.write_text('keep me')
     panel = window.share_panel
     event = dict(type='transfer', job='example', direction='receive', title=path.name,
                  status='complete', detail='校验通过', total=7, done=7, paths=[str(path)], clipboard=False)
     panel.transfer(event)
-    assert panel.history_path.exists()
-    assert path.exists() and 'example' in panel.rows
-    panel.clear_history()
-    assert path.read_text() == 'keep me' and not panel.rows
+    # 传输记录已移除：完成的卡片自动消失，不写 transfers.json，也不需要手动清空。
+    assert not panel.rows
+    assert not (window.settings.directory / 'transfers.json').exists()
+    assert path.read_text() == 'keep me'
+    pending = dict(event, job='waiting', status='transferring', done=1)
+    panel.transfer(pending)
+    assert 'waiting' in panel.rows
+    panel.transfer({**pending, 'status': 'complete'})
+    assert not panel.rows
 
 
 def test_progress_updates_keep_cancel_target_and_fit_minimum_window(window, app):

@@ -131,7 +131,7 @@ def test_changed_state_dismisses_overlay_and_never_sends(portal, cause):
     elif cause == 'handoff':
         window.engine.state = 'sending'
     elif cause == 'setting':
-        window.settings.set(edge_drop=False)
+        window.settings.set(edge_drop=False, cross_screen_drag=False)
     else:
         window.engine.availability[B] = False
     controller.refresh()

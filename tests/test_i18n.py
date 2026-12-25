@@ -71,4 +71,5 @@ def test_queued_signals_deliver_messages_to_the_window(window, app):
 
 def test_ctl_names_stay_literal_while_interface_text_is_chinese(window):
     assert window.device_name.text() == '中文设备 Preferences.txt'
-    assert window.nav_group.button(1).text() == '共享设置'
+    assert window.nav_group.button(1).text() == '共享键鼠'
+    assert window.nav_group.button(4).text() == '共享音频'

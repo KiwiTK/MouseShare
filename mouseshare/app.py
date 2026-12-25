@@ -22,9 +22,12 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from .audio import AudioShare
+from .audio_ui import AudioPanel
 from .branding import app_icon, line_icon, tray_icon
 from .clipboard import ClipboardSync
 from .config import Settings
+from .cross_drop import CrossScreenDrop
 from .drop_overlay import EdgePortal
 from .engine import Engine
 from .file_clipboard import FileClipboard
@@ -143,6 +146,7 @@ class MainWindow(QMainWindow):
         self.discovery = Discovery(identity, settings, self.bridge.peer.emit, self.bridge.error.emit)
         self.sharing = SharingService(self.network, settings, self.sharing_allowed, self.bridge.sharing.emit)
         self.bridge.sharing.connect(self.sharing_event)
+        self.audio_share = AudioShare(self)
         self.setWindowTitle(f"MouseShare · {__version__}")
         self.setWindowIcon(app_icon())
         self.resize(600, 500)
@@ -154,6 +158,7 @@ class MainWindow(QMainWindow):
             self.sharing, settings, self.share_panel.status.setText, self)
         self.file_clipboard = None if demo else FileClipboard(self)
         self.edge_portal = EdgePortal(self)
+        self.cross_drop = None if demo else CrossScreenDrop(self)
         self.refresh_layout_devices()
         self.linux_session = None
         if sys.platform.startswith('linux') and not demo:
@@ -196,7 +201,8 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self.stack = QStackedWidget()
         self.stack.setObjectName("pages")
-        for index, label in enumerate([tr('设备连接'), tr('共享设置'), tr('剪贴板'), tr('屏幕布局')]):
+        for index, label in enumerate([tr('设备连接'), tr('共享键鼠'), tr('剪贴板'),
+                                       tr('屏幕布局'), tr('共享音频')]):
             button = QPushButton(label)
             button.setObjectName("tab")
             button.setCheckable(True)
@@ -230,6 +236,10 @@ class MainWindow(QMainWindow):
                                           self.backend.apply_arrangement)
         layout.addWidget(self.layout_editor)
         layout.addStretch()
+        layout, _ = self.make_page(tr('共享音频'), '')
+        self.audio_panel = AudioPanel(self)
+        layout.addWidget(self.audio_panel)
+        layout.addStretch()
         self.stack.currentChanged.connect(lambda i: self.nav_group.button(i).setChecked(True))
 
     def engine_event(self, event):
@@ -239,6 +249,9 @@ class MainWindow(QMainWindow):
             self.layout_editor.applied(event['layout'])
         if getattr(self, 'file_clipboard', None):
             self.file_clipboard.handle_event(event)
+        if getattr(self, 'cross_drop', None):
+            self.cross_drop.handle_event(event)
+        self.audio_share.handle_event(event)
         if event['type'] == 'peer_connected':
             self.refresh_peers()
         elif event['type'] == 'screens_changed':
@@ -256,6 +269,8 @@ class MainWindow(QMainWindow):
         self.layout_editor.update_devices(metadata)
         if hasattr(self, 'share_panel'):
             self.share_panel.update_recipients()
+        if hasattr(self, 'audio_panel'):
+            self.audio_panel.refresh()
 
     def sharing_allowed(self, kind):
         if self.engine.paused or self.engine.system_blocked:

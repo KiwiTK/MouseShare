@@ -1,6 +1,4 @@
 """Native file drop/copy surfaces and a transfer inbox; no input-hook work here."""
-import json
-import os
 import sys
 from pathlib import Path
 
@@ -91,7 +89,6 @@ class SharePanel(QWidget):
         super().__init__()
         self.window, self.service = window, window.sharing
         self.rows, self.events, self.clip_generations = {}, {}, {}
-        self.history_path = window.settings.directory / 'transfers.json'
         layout = QVBoxLayout(self)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -99,17 +96,11 @@ class SharePanel(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         self.status = text_label(tr('连接后同步新复制的内容；旧剪贴板保留在本机。'), 'hint', True)
         layout.addWidget(self.status)
-        row = QHBoxLayout()
-        row.addWidget(text_label(tr('最近传输'), 'section'), 1)
-        clear = QPushButton(tr('清空记录'))
-        clear.clicked.connect(self.clear_history)
-        row.addWidget(clear)
-        layout.addLayout(row)
+        # 传输卡片只在「待接收／进行中」时出现，结束即消失；不再保留历史记录，
+        # 也不再需要手动清空。
         self.records = QVBoxLayout()
         self.records.setSpacing(8)
         layout.addLayout(self.records)
-        self.empty = text_label(tr('还没有传输记录。'), 'hint')
-        layout.addWidget(self.empty)
         # Explanations are collected up front so the card can put them behind
         # a single '?' button instead of printing grey paragraphs in the panel.
         clipboard_notes = [
@@ -161,7 +152,7 @@ class SharePanel(QWidget):
         layout.addWidget(box)
         box, body = card(tr('文件传输'), help=[
             tr('文件与文件夹均以副本发送，接收后校验完整性。'),
-            tr('平时隐藏；拖文件到相邻电脑的边缘后展开。松手提交，Esc 取消，传输在后台继续。'),
+            tr('跨屏拖放：直接把文件拖到另一台电脑的屏幕上，进入对方桌面即投递到鼠标位置，不必在边缘松手，也不显示提示。'),
             tr('文件直接存入所选文件夹，重名自动加（1）（2）。单次最多 100 GiB／4096 项。'),
         ])
         self.files_enabled = QCheckBox(tr('开启文件共享'))
@@ -170,10 +161,10 @@ class SharePanel(QWidget):
         self.auto_receive = QCheckBox(tr('自动接收已配对电脑的文件'))
         self.auto_receive.setChecked(window.settings.get('auto_receive_files', False))
         self.auto_receive.toggled.connect(lambda value: self.preference('auto_receive_files', value))
-        self.portal_enabled = QCheckBox(tr('拖到边缘时显示投递提示'))
-        self.portal_enabled.setToolTip(tr('拖文件到边缘时显示柔和毛玻璃提示。'))
-        self.portal_enabled.setChecked(window.settings.get('edge_drop', False))
-        self.portal_enabled.toggled.connect(lambda value: self.preference('edge_drop', value))
+        self.portal_enabled = QCheckBox(tr('跨屏直接拖放（拖到另一台电脑即投递）'))
+        self.portal_enabled.setToolTip(tr('关闭后退回旧版「拖到边缘显示投递提示」；默认开启，直接拖进对方屏幕。'))
+        self.portal_enabled.setChecked(window.settings.get('cross_screen_drag', True))
+        self.portal_enabled.toggled.connect(lambda value: self.preference('cross_screen_drag', value))
         body.addLayout(option_grid([self.files_enabled, self.auto_receive, self.portal_enabled]))
         preview = QPushButton(tr('预览投递效果 · 3 秒'))
         preview.clicked.connect(lambda: window.edge_portal.preview())
@@ -205,13 +196,10 @@ class SharePanel(QWidget):
         row.addWidget(open_folder)
         body.addLayout(row)
         layout.addWidget(box)
+        # 旧的 transfers.json 历史文件不再读取；启动时清掉残留，避免占空间。
         try:
-            history = json.loads(self.history_path.read_text())
-            if isinstance(history, list):
-                for event in history[:20]:
-                    if isinstance(event, dict) and event.get('status') in {'complete', 'error', 'cancelled', 'rejected'}:
-                        self.transfer(event, persist=False)
-        except (OSError, ValueError, TypeError, KeyError):
+            (window.settings.directory / 'transfers.json').unlink(missing_ok=True)
+        except OSError:
             pass
 
     def update_recipients(self):
@@ -293,12 +281,43 @@ class SharePanel(QWidget):
         else:
             self.status.setText(tr('请先在 Finder 或资源管理器中复制文件'))
 
+    TERMINAL = {'complete', 'error', 'cancelled', 'rejected'}
+
     def transfer(self, event, persist=True):
-        key = event['job']
+        key, status = event['job'], event['status']
         previous = self.events.get(key)
         self.events[key] = event
-        if event['status'] == 'offered' and getattr(self.window, 'clipboard_sync', None):
+        if status == 'offered' and getattr(self.window, 'clipboard_sync', None):
             self.clip_generations.setdefault(key, self.window.clipboard_sync.sequence())
+        if status not in self.TERMINAL:
+            self._progress_card(key, event, previous)
+        # 老式直传仍要把文件放进剪贴板，方便在目标窗口粘贴。
+        if (status == 'complete' and event['direction'] == 'receive' and event.get('paths')
+                and persist and not wayland_session() and previous and previous['status'] != 'complete'
+                and event.get('clipboard') and not event.get('request')
+                and event.get('peer', '') == getattr(self.window.network.session, 'peer_id', '')
+                and self.window.sharing.enabled('clipboard')
+                and self.window.settings.get('clipboard_files', True)
+                and self.clip_generations.get(key) == self.window.clipboard_sync.sequence()):
+            self.window.clipboard_sync.copy_files(event['paths'])
+        pending = sum(e['status'] == 'offered' for e in self.events.values())
+        # 导航序号：2 = 剪贴板，3 = 屏幕布局。只改剪贴板页的角标文字。
+        self.window.nav_group.button(2).setText(tr('剪贴板 ({p0})', p0=pending) if pending else tr('剪贴板'))
+        if persist and status == 'offered' and (not previous or previous['status'] != 'offered'):
+            self.window.tray.showMessage(tr('收到文件请求'), event['title'] + tr(' · 打开“文件与剪贴板”接收'))
+        if persist and status == 'complete' and (not previous or previous['status'] != 'complete'):
+            self.window.tray.showMessage(tr('文件传输完成'), event['title'])
+        if status in self.TERMINAL:
+            self._remove_card(key)
+            self.events.pop(key, None)
+            self.clip_generations.pop(key, None)
+
+    def _remove_card(self, key):
+        row = self.rows.pop(key, None)
+        if row:
+            row[0].deleteLater()
+
+    def _progress_card(self, key, event, previous):
         if key not in self.rows:
             box, body = card()
             title = text_label('', 'section', True)
@@ -341,50 +360,3 @@ class SharePanel(QWidget):
             button(tr('拒绝'), lambda: self.service.decide(key, False))
         elif status in {'preparing', 'waiting', 'transferring'}:
             button(tr('取消'), lambda: self.service.cancel(key))
-        elif status in {'error', 'cancelled', 'rejected'} and event['direction'] == 'send' and event.get('paths'):
-            button(tr('重新发送'), lambda: self.send(event['paths'], event.get('clipboard', False)))
-        elif status == 'complete' and event['direction'] == 'receive' and event.get('paths'):
-            paths = event['paths']
-            button(tr('打开所在文件夹'), lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(paths[0]).parent))))
-            button(tr('复制文件'), lambda: self.window.clipboard_sync.copy_files(paths))
-            buttons.addWidget(DragFiles(paths))
-            if (persist and not wayland_session() and previous and previous['status'] != 'complete' and event.get('clipboard')
-                    and not event.get('request')
-                    and event.get('peer', '') == getattr(self.window.network.session, 'peer_id', '')
-                    and self.window.sharing.enabled('clipboard') and self.window.settings.get('clipboard_files', True)
-                    and self.clip_generations.get(key) == self.window.clipboard_sync.sequence()):
-                self.window.clipboard_sync.copy_files(paths)
-        self.empty.setVisible(not self.rows)
-        pending = sum(e['status'] == 'offered' for e in self.events.values())
-        # 导航序号：2 = 剪贴板，3 = 屏幕布局。只改剪贴板页的角标文字。
-        self.window.nav_group.button(2).setText(tr('剪贴板 ({p0})', p0=pending) if pending else tr('剪贴板'))
-        if persist and status in {'complete', 'error', 'cancelled', 'rejected'}:
-            self.save_history()
-        for old in list(self.rows)[:-30]:
-            if self.events[old]['status'] in {'complete', 'error', 'cancelled', 'rejected'}:
-                self.rows.pop(old)[0].deleteLater()
-                self.events.pop(old)
-        if persist and status == 'offered' and (not previous or previous['status'] != 'offered'):
-            self.window.tray.showMessage(tr('收到文件请求'), event['title'] + tr(' · 打开“文件与剪贴板”接收'))
-        if persist and status == 'complete' and (not previous or previous['status'] != 'complete'):
-            self.window.tray.showMessage(tr('文件传输完成'), event['title'])
-
-    def save_history(self):
-        history = [e for e in reversed(list(self.events.values()))
-                   if e['status'] in {'complete', 'error', 'cancelled', 'rejected'}][:20]
-        try:
-            temp = self.history_path.with_suffix('.tmp')
-            temp.write_text(json.dumps(history, ensure_ascii=False), encoding='utf-8')
-            if os.name != 'nt':
-                temp.chmod(0o600)
-            temp.replace(self.history_path)
-        except OSError:
-            self.status.setText(tr('传输记录暂时无法保存'))
-
-    def clear_history(self):
-        for key in list(self.rows):
-            if self.events[key]['status'] in {'complete', 'error', 'cancelled', 'rejected'}:
-                self.rows.pop(key)[0].deleteLater()
-                self.events.pop(key)
-        self.save_history()
-        self.empty.setVisible(not self.rows)

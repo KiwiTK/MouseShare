@@ -1,0 +1,115 @@
+"""Cross-screen drag & drop: the handoff is the drop, no edge hint."""
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+import pytest
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
+
+from mouseshare.config import Settings
+from mouseshare.cross_drop import CrossScreenDrop
+from mouseshare.drop_overlay import EdgePortal
+from mouseshare.protocol import valid_input
+
+A, B = 'a' * 64, 'b' * 64
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    window = QWidget()
+    window.settings = Settings(tmp_path)
+    window.settings.set(edge_drop=False)
+    offers, messages, sends, actions = [], [], [], []
+    peer = SimpleNamespace(peer_id=B, peer_name='Windows 台式机', connected=True,
+                           peer_features=['sharing-v1'],
+                           send=lambda m: messages.append(m) or True)
+    window.demo = False
+    window.identity = SimpleNamespace(id=A)
+    window.backend = SimpleNamespace(buttons={1})
+    window.engine = SimpleNamespace(state='local', flow=None, availability={B: True}, session=None)
+    window.ui_state = dict(state='local', peer_available=True)
+    window.network = SimpleNamespace(session=peer, sessions={B: peer})
+    window.network.peer_session = window.network.sessions.get
+    window.sharing = SimpleNamespace(enabled=lambda kind: True,
+                                     send_files=lambda paths, **kw: sends.append((paths, kw)))
+    window.share_panel = SimpleNamespace(status=QLabel())
+    control = SimpleNamespace(allowed=lambda: True,
+                              offer_files=lambda paths: offers.append(paths),
+                              action=lambda *a: actions.append(a))
+    window.file_clipboard = control
+    portal = EdgePortal(window)
+    portal.timer.stop()
+    receiver = CrossScreenDrop(window)
+    monkeypatch.setattr('mouseshare.cross_drop.QTimer.singleShot',
+                        lambda ms, fn: actions.append(('timer', fn)))
+    yield SimpleNamespace(portal=portal, window=window, peer=peer, offers=offers,
+                          messages=messages, sends=sends, actions=actions,
+                          receiver=receiver, app=app)
+    portal.close()
+    window.close()
+
+
+def test_cross_screen_mode_is_default_and_old_hint_is_opt_in(rig):
+    assert rig.portal.cross_screen_mode()
+    rig.window.settings.set(edge_drop=True)
+    assert not rig.portal.cross_screen_mode()
+    rig.window.settings.set(edge_drop=False, cross_screen_drag=False)
+    assert not rig.portal.cross_screen_mode()
+
+
+def test_handoff_delivers_files_without_showing_edge_hint(rig):
+    portal, window, peer = rig.portal, rig.window, rig.peer
+    assert portal.begin_drag(peer, ['/tmp/photo.png', '/tmp/notes.txt'])
+    assert not portal.surface.isVisible()
+    assert portal.drag_paths
+    window.engine.state, window.engine.session = 'sending', peer
+    assert portal._crossed()
+    portal.refresh()
+    assert rig.offers == [['/tmp/photo.png', '/tmp/notes.txt']]
+    assert not rig.sends, '按需链路可用时不应直接落到接收目录'
+    drop = [m for m in rig.messages if m.get('type') == 'drag_drop']
+    assert len(drop) == 1 and drop[0]['count'] == 2 and drop[0]['names'] == ['photo.png', 'notes.txt']
+    assert valid_input(drop[0])
+    assert not portal.active and portal.drag_paths is None
+    assert not portal.surface.isVisible()
+
+
+def test_no_handoff_means_no_delivery(rig):
+    assert rig.portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    rig.portal.refresh()  # 仍在本机
+    assert not rig.offers and not rig.sends and not rig.messages
+
+
+def test_falls_back_to_direct_send_when_file_clipboard_is_disabled(rig):
+    rig.window.file_clipboard.allowed = lambda: False
+    assert rig.portal.begin_drag(rig.peer, ['/tmp/photo.png'])
+    rig.window.engine.state, rig.window.engine.session = 'sending', rig.peer
+    rig.portal.refresh()
+    assert not rig.offers and len(rig.sends) == 1
+    assert rig.sends[0][1]['peer_id'] == B
+
+
+def test_receiver_requests_on_demand_paste_on_drop(rig):
+    message = dict(type='drag_drop', drop='d'*32, count=1, names=['photo.png'])
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer, message=message))
+    timers = [a for a in rig.actions if a and a[0] == 'timer']
+    assert len(timers) == 1
+    timers[0][1]()
+    assert ('paste',) in rig.actions
+
+
+def test_receiver_ignores_other_control_messages(rig):
+    rig.receiver.handle_event(dict(type='control_message', session=rig.peer,
+                                   message=dict(type='file_offer', offer='a'*32, names=['x'], count=1)))
+    assert not rig.actions
+
+
+@pytest.mark.parametrize('message', [
+    dict(type='drag_drop', drop='nope', count=1, names=['x']),
+    dict(type='drag_drop', drop='d'*32, count=0, names=['x']),
+    dict(type='drag_drop', drop='d'*32, count=5000, names=['x']),
+    dict(type='drag_drop', drop='d'*32, count=1, names=[]),
+])
+def test_protocol_rejects_malformed_drop(message):
+    assert not valid_input(message)

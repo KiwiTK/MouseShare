@@ -59,10 +59,10 @@ def test_share_panel_has_no_permanent_grey_notes(window, app, monkeypatch):
     helps = [w for w in panel.findChildren(QPushButton) if w.objectName() == "help"]
     assert len(helps) == 2  # clipboard + file transfer cards
     notes = " ".join(h.accessibleDescription() for h in helps)
-    assert "专用快捷键" in notes and "平时隐藏" in notes
+    assert "专用快捷键" in notes and "跨屏拖放" in notes
     assert "文件直接存入所选文件夹" in notes
     labels = " ".join(w.text() for w in panel.findChildren(QLabel))
-    for phrase in ("专用快捷键", "右键粘贴需先收到完整文件", "平时隐藏", "文件直接存入所选文件夹"):
+    for phrase in ("专用快捷键", "右键粘贴需先收到完整文件", "跨屏拖放", "文件直接存入所选文件夹"):
         assert phrase not in labels
 
 
