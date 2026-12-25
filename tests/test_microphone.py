@@ -340,3 +340,74 @@ def test_info_plist_declares_microphone_usage():
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / 'scripts' / 'build.py').read_text(encoding='utf-8')
     assert 'NSMicrophoneUsageDescription' in source
+
+
+def test_audio_panel_shows_virtual_cable_guide_and_one_click_install(rig, monkeypatch):
+    import mouseshare.audio_ui as audio_ui
+    hint = rig.panel.mic_driver_hint.text()
+    assert 'VB-CABLE' in hint and 'BlackHole 2ch' in hint
+    assert 'CABLE Output' in hint
+    package = SimpleNamespace(name='VB-CABLE', meeting_device='CABLE Output (VB-Audio Virtual Cable)')
+    devices, calls = [], []
+
+    def fake_install(progress=None, **kwargs):
+        calls.append(kwargs)
+        devices.append('CABLE Input (VB-Audio Virtual Cable)')
+        if progress:
+            progress(50, 100)
+        return package
+
+    monkeypatch.setattr(audio_ui, 'package_for', lambda platform=None: package)
+    monkeypatch.setattr(audio_ui, 'install_virtual_mic', fake_install)
+    monkeypatch.setattr(audio_ui, 'virtual_mic_devices', lambda: list(devices))
+    shown = []
+    monkeypatch.setattr(audio_ui.QMessageBox, 'information',
+                        staticmethod(lambda *args, **kwargs: shown.append(args)))
+    rig.panel.mic_driver_button.setEnabled(True)
+    rig.panel.mic_driver_button.click()
+    assert not rig.panel.mic_driver_button.isEnabled()
+    rig.panel.install_mic_driver()  # re-entry while busy is ignored
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not shown:
+        rig.app.processEvents()
+        time.sleep(0.01)
+    assert len(calls) == 1 and shown
+    assert '安装完成' in shown[0][1]
+    assert 'CABLE Output (VB-Audio Virtual Cable)' in shown[0][2]
+    assert rig.panel.mic_driver_button.isEnabled()
+    assert '已检测到虚拟声卡' in rig.panel.mic_driver_status.text()
+    assert rig.panel.mic_device.findData('CABLE Input (VB-Audio Virtual Cable)') >= 0
+
+
+def test_audio_panel_install_failure_shows_reason_and_manual_fallback(rig, monkeypatch):
+    import mouseshare.audio_ui as audio_ui
+    package = SimpleNamespace(name='VB-CABLE', meeting_device='CABLE Output')
+    monkeypatch.setattr(audio_ui, 'package_for', lambda platform=None: package)
+    monkeypatch.setattr(audio_ui, 'fallback_text', lambda platform=None: '手动兜底地址')
+    warnings = []
+    monkeypatch.setattr(audio_ui.QMessageBox, 'warning',
+                        staticmethod(lambda *args, **kwargs: warnings.append(args)))
+
+    def failing(progress=None, **kwargs):
+        raise audio_ui.DriverInstallError('下载 VB-CABLE 失败：offline')
+
+    monkeypatch.setattr(audio_ui, 'install_virtual_mic', failing)
+    rig.panel.install_mic_driver()
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not warnings:
+        rig.app.processEvents()
+        time.sleep(0.01)
+    assert warnings
+    assert 'offline' in warnings[0][2] and '手动兜底地址' in warnings[0][2]
+    assert '安装未完成' in warnings[0][1]
+    assert rig.panel.mic_driver_button.isEnabled()
+
+
+def test_audio_panel_driver_progress_text_formats_percent_and_kilobytes(rig):
+    rig.panel._driver_running = True
+    rig.panel._driver_package = 'VB-CABLE'
+    rig.panel._driver_progress(50, 100)
+    assert '50%' in rig.panel.mic_driver_status.text()
+    rig.panel._driver_progress(2048, 0)
+    assert '2 KB' in rig.panel.mic_driver_status.text()
+    rig.panel._driver_running = False

@@ -1,8 +1,13 @@
 """Shared-audio tab: speaker sharing and microphone sharing between computers."""
+import sys
+import threading
+
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMessageBox, QVBoxLayout
 
 from .audio import ROLES, ROLE_LABELS, capability
+from .audio_driver import (DriverInstallError, button_text, fallback_text,
+                           guide_text, install_virtual_mic, package_for)
 from .i18n import tr
 from .i18n_widgets import QCheckBox, QComboBox, QFrame, QPushButton, QWidget
 from .mic_playback import virtual_mic_devices, virtual_mic_hint
@@ -13,6 +18,13 @@ from .ui import card, text_label
 class _DiagnosticsBridge(QObject):
     """Marshals the worker-thread probe result back to the GUI thread."""
 
+    done = Signal(object)
+
+
+class _DriverBridge(QObject):
+    """Marshals download/install progress from the worker thread."""
+
+    progress = Signal(int, int)
     done = Signal(object)
 
 
@@ -98,6 +110,21 @@ class AudioPanel(QWidget):
         dev_row.addWidget(self.mic_device, 1)
         mic_body.addLayout(dev_row)
 
+        self.mic_driver_hint = text_label(guide_text(), 'hint', True)
+        mic_body.addWidget(self.mic_driver_hint)
+        self.mic_driver_status = text_label('', 'hint', True)
+        mic_body.addWidget(self.mic_driver_status)
+        package = package_for()
+        self._driver_package = package.name if package else ''
+        self._driver_running = False
+        self.mic_driver_button = QPushButton(button_text())
+        self.mic_driver_button.setEnabled(package is not None)
+        self.mic_driver_button.clicked.connect(self.install_mic_driver)
+        mic_body.addWidget(self.mic_driver_button)
+        self._driver_bridge = _DriverBridge(self)
+        self._driver_bridge.progress.connect(self._driver_progress)
+        self._driver_bridge.done.connect(self._driver_done)
+
         mic_body.addWidget(text_label(tr('网络中的电脑（麦克风角色）'), 'section'))
         self.mic_peers = QVBoxLayout()
         self.mic_peers.setSpacing(6)
@@ -163,7 +190,6 @@ class AudioPanel(QWidget):
         """Check capture and playback locally, then show the report."""
         if self._diagnostics_running:
             return
-        import threading
         from .audio_diag import diagnose
         self._diagnostics_running = True
         self.diagnose_button.setEnabled(False)
@@ -239,6 +265,89 @@ class AudioPanel(QWidget):
             mic.set_peer_role(key, role)
         self.update_status()
 
+    # ---- one-click virtual audio cable install ------------------------------
+
+    def _reload_mic_devices(self):
+        current = self.mic_device.currentData()
+        self.mic_device.blockSignals(True)
+        self.mic_device.clear()
+        self.mic_device.addItem(tr('自动（虚拟声卡优先）'), '')
+        self.mic_device.addItem(tr('本机扬声器（仅监听）'), '__speaker__')
+        for name in virtual_mic_devices():
+            self.mic_device.addItem(name, name)
+        index = self.mic_device.findData(current)
+        self.mic_device.setCurrentIndex(index if index >= 0 else 0)
+        self.mic_device.blockSignals(False)
+
+    def update_driver_status(self):
+        if self._driver_running:
+            return
+        devices = virtual_mic_devices()
+        if devices:
+            self.mic_driver_status.setText(tr('已检测到虚拟声卡：{p0}', p0=devices[0]))
+        elif package_for() is None:
+            self.mic_driver_status.setText(tr('未检测到虚拟声卡；当前系统需手动配置虚拟音频设备。'))
+        else:
+            self.mic_driver_status.setText(
+                tr('未检测到虚拟声卡，点击下方按钮即可从官方地址下载并安装 {p0}。', p0=self._driver_package))
+
+    def install_mic_driver(self):
+        if self._driver_running or package_for() is None:
+            return
+        self._driver_running = True
+        self.mic_driver_button.setEnabled(False)
+        self.mic_driver_status.setText(
+            tr('正在下载 {p0} 官方安装包…', p0=self._driver_package))
+
+        def work():
+            try:
+                package = install_virtual_mic(
+                    progress=lambda done, total: self._driver_bridge.progress.emit(
+                        int(done), int(total)))
+                self._driver_bridge.done.emit(dict(
+                    ok=True, name=package.name, meeting_device=package.meeting_device))
+            except DriverInstallError as exc:
+                self._driver_bridge.done.emit(dict(ok=False, message=str(exc)))
+            except Exception as exc:  # noqa: BLE001 - never crash the GUI thread
+                self._driver_bridge.done.emit(dict(
+                    ok=False, message=str(exc) or tr('安装虚拟声卡失败')))
+
+        threading.Thread(target=work, daemon=True, name='virtual-mic-install').start()
+
+    def _driver_progress(self, done, total):
+        if not self._driver_running:
+            return
+        if total > 0:
+            percent = min(99, int(done * 100 / total))
+            self.mic_driver_status.setText(
+                tr('正在下载 {p0}… {p1}%', p0=self._driver_package, p1=percent))
+        elif done > 0:
+            self.mic_driver_status.setText(
+                tr('正在下载 {p0}… {p1} KB', p0=self._driver_package, p1=done // 1024))
+
+    def _driver_done(self, result):
+        self._driver_running = False
+        self.mic_driver_button.setEnabled(package_for() is not None)
+        if result.get('ok'):
+            self._reload_mic_devices()
+            self.update_driver_status()
+            self.update_status()
+            name = result.get('name', self._driver_package)
+            meeting = result.get('meeting_device', '')
+            lines = [tr('{p0} 已安装完成。请在会议软件里把麦克风选为「{p1}」。',
+                        p0=name, p1=meeting)]
+            if sys.platform.startswith('win'):
+                lines.append(tr('请重启电脑后生效；安装过程中若弹出 Windows 驱动信任提示，请选择「安装」。'))
+                lines.append(tr('如果系统自动把默认播放设备改成了 CABLE Input，请在声音设置里改回原来的扬声器。'))
+            else:
+                lines.append(tr('重启会议或录音软件即可生效；若仍看不到设备，请重启电脑。'))
+            lines.append(tr('如果正在监听对端麦克风，请重新开关一次「开启共享麦克风」让声音改走虚拟声卡。'))
+            QMessageBox.information(self, tr('虚拟声卡安装完成'), '\n'.join(lines))
+        else:
+            self.update_driver_status()
+            QMessageBox.warning(self, tr('虚拟声卡安装未完成'),
+                                str(result.get('message', '')) + '\n\n' + fallback_text())
+
     def update_status(self):
         share = getattr(self.window, 'audio_share', None)
         if share is not None:
@@ -246,3 +355,4 @@ class AudioPanel(QWidget):
         mic = getattr(self.window, 'mic_share', None)
         if mic is not None:
             self.mic_status.setText(mic.status())
+        self.update_driver_status()

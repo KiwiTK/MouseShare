@@ -25,7 +25,7 @@ MIC_ROLE_LABELS = {
     'source': tr('麦克风源 · 发送本机麦克风'),
     'sink': tr('麦克风端 · 接收对端麦克风'),
 }
-VIRTUAL_MIC_SETUP = tr('接收端安装免费的 VB-CABLE（Windows）或 BlackHole 2ch（macOS），再在会议软件里选择 CABLE Output / BlackHole 2ch 作为麦克风。')
+VIRTUAL_MIC_SETUP = tr('在「共享麦克风」里点「一键下载并安装」装好虚拟声卡（Windows 为 VB-CABLE，macOS 为 BlackHole 2ch），再在会议软件里选择 CABLE Output / BlackHole 2ch 作为麦克风。')
 
 
 def valid_mic_role(value):
