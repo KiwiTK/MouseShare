@@ -1,3 +1,16 @@
+MouseShare v0.8.54 · 修复副 Mac / 副 Win 武装后仍拖不到主 Win / Fix armed drags stalling on secondary macOS and Windows hosts
+
+v0.8.53 中两台副机的 `NSDragPboard` / `sensor dragEnter` 兜底武装均已生效（`native drag arm {"armed": true}` / `source begin_drag`），但之后始终没有 `source drag_enter`：新的诊断日志显示两次武装都发生在 `state=receiving`，而引擎在 `receiving` 分支会丢弃本地移动采样，导致指针永远到不了跨屏边缘判定。本版针对这一共同根因修复，同时补强 macOS 拖拽期光标采样与跨平台 CI 测试。
+
+- **共同根因（副 Mac + 副 Win）**：`Engine.physical()` 在 `state in {'receiving', 'standby'}` 下遇到已武装的跨屏拖拽时，立即 `release(True)` 收回控制权并让当前移动采样直接进入边缘判定；不再把本地 Finder / Explorer 拖拽移动当作远端注入事件吞掉。
+- **副 Mac 专属**：`NSDragPboard` 兜底武装限定本机 `local` 状态，避免远端注入按键触发残留拖拽板误武装；HID tap 静默时用 Quartz `CGEventGetLocation` 读取系统光标位置合成 move 采样，驱动跨屏交接；交接期松手判定认系统级按键状态，避免误判已松手。
+- **跨平台 CI 与诊断**：`arm_from_native_drag` 的平台门槛收敛到 `mac_drag_board()`，Windows/Linux 上测试可真正执行兜底逻辑、生产行为不变；新增 `armed-move` / `native drag cursor sample` / `drag arm canceled` 打点，便于下一版若仍复现时一次定位。
+- 验证：全量 519 passed / 30 skipped，ruff 全绿，模拟 Linux 平台原生拖拽测试通过。共享麦克风列为下一版本计划。
+
+**English** — In v0.8.53 the fallback arming on both secondary macOS and Windows succeeded (`native drag arm` / `source begin_drag`), yet no `source drag_enter` followed: diagnostics show arming happened while `state=receiving`, where the engine discarded local move samples so the pointer could never reach the cross-screen edge check. This release fixes that shared root cause: an armed drag in `receiving`/`standby` now immediately reclaims control and feeds the current sample into edge detection. On macOS, `NSDragPboard` arming is restricted to `local` state, Quartz `CGEventGetLocation` samples the cursor when the HID tap goes quiet during a Finder drag, and release detection also consults system-level button state. The platform gate for native-drag tests now lives in `mac_drag_board()` so Windows/Linux CI exercises them properly with unchanged production behavior. Extra `armed-move` / `native drag cursor sample` diagnostics were added. 519 passed / 30 skipped, ruff clean. Microphone sharing is planned for the next release.
+
+---
+
 MouseShare v0.8.53 · 副 Mac / 副 Win 往主 Win 拖拽源端兜底武装 / Arm cross-screen drags on secondary macOS and Windows hosts
 
 本版针对 v0.8.52 实测仍存在的「副往主拖不过去」：诊断日志显示副 Mac 的 Finder 原生拖拽从未触发 Qt `Tool` 感应带、副 Win 在 `receiving` 状态下建立的武装被引擎状态变化立刻取消。两处都在源端修复，接收端与 Mac 落点逻辑保持不变。
