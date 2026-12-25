@@ -1,3 +1,13 @@
+MouseShare v0.8.43 · 安装协议署名与措辞调整 / Installer license attribution and wording
+
+- 安装协议与发布者署名由上游 `makeSail` 改为 `Kiwi`：`LICENSE`、`packaging/LICENSE-zh.txt`（安装向导第一页）、`packaging/windows.iss` 的 `AppPublisher` 与 `AppPublisherURL` 一并更新为 Kiwi / KiwiTK/MouseShare。
+- 按用户要求删去协议正文中的「免费 / free of charge」字样（中英文同步）。注意：该文本基于 MIT 修改，非标准 MIT 原文；英文原文仍随软件以 `LICENSE.txt` 安装。
+- 其他功能与 v0.8.42 一致（含无物理鼠标时自绘虚拟光标）。
+
+**English** — Updated installer/publisher attribution from upstream `makeSail` to `Kiwi` across `LICENSE`, the Simplified Chinese license page, and `windows.iss` (`AppPublisher` / `AppPublisherURL`); removed the "free of charge" / 「免费」 wording from both license texts at the user's request (now MIT-derived, not verbatim MIT). Otherwise identical to v0.8.42, including the virtual cursor overlay for mouse-less Windows receivers.
+
+---
+
 MouseShare v0.8.42 · 无物理鼠标时绘制虚拟光标 / Virtual cursor on mouse-less Windows receivers
 
 - 修复 Windows 11 副机未插任何物理键鼠时，跨屏过去「鼠标能动、能点，但看不到指针」的问题：Windows 检测不到 HID 鼠标会主动隐藏指针，`SendInput` 只更新坐标、不负责绘制。现由接收端自绘一个带黑描边的白色箭头光标覆盖层，跟随注入坐标显示，点击穿透到下层真实窗口。
