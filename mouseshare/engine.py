@@ -59,19 +59,7 @@ class Engine:
         self.peer_available = self.paused = self.system_blocked = False
         self.desktop_live = True
         self.error = ''
-        # A backend OSError used to latch paused=True for good, so a locked
-        # Windows desktop left the UI saying 'connected but sharing stopped'
-        # until someone clicked resume or restarted the app. Remember when a
-        # pause was automatic: tick() can lift it, a user's own pause stays.
-        self.auto_paused = False
-        self.auto_paused_at = 0.0
-        self.last_failure = ''
         self.route_edge = None
-        # Optional predicate set by the window: True while the user is dragging
-        # files toward another computer. A native file drag holds the left
-        # button, which normally vetoes edge crossing; this lets the drag (not
-        # an ordinary held click) carry the pointer across.
-        self.cross_drag = None
         self.input_epoch = 0
         self.last_position = self.remote_position = (0, 0)
         self.remote_pending = [0.0, 0.0]
@@ -159,45 +147,10 @@ class Engine:
                     self.handle(event)
                 self.tick()
             except Exception as exc:
-                self.handle_failure(exc)
-
-    def desktop_ok(self):
-        """Best-effort input-desktop check that never raises from a stub backend."""
-        try:
-            return bool(self.backend and self.backend.desktop_active())
-        except Exception:
-            return True
-
-    def handle_failure(self, exc):
-        """Contain a backend failure without killing the input-owner thread.
-
-        Win+L moves Windows to the Winlogon secure desktop. There, user-mode
-        SendInput is rejected and the Qt cursor shield cannot create its
-        windows, so an in-flight handoff raises OSError. That is a temporary
-        desktop condition, not a revoked permission: flag the desktop blocked
-        (tick() clears it on unlock) instead of latching a permanent pause.
-        """
-        self.last_failure = f'{type(exc).__name__}: {str(exc)[:160]}'
-        # A locked desktop turns every SendInput / relay attempt into OSError.
-        # Whether or not the user opted into lock-screen control, that is a
-        # temporary desktop condition: flag it blocked (tick() re-evaluates in
-        # half a second and lifts the flag immediately when allow_locked keeps
-        # the machine announceable) instead of latching the 5 s auto-pause,
-        # which used to make every retry during lock feel like a dead edge.
-        if isinstance(exc, OSError) and not self.desktop_ok():
-            self.desktop_live = False
-            if not self.system_blocked:
-                self.system_blocked = True
-                self.announce()
-            self.release(True)
-            self.status()
-            return
-        self.error = tr('共享已安全停止（{p0}），请重新检查权限', p0=type(exc).__name__)
-        self.paused = True
-        self.auto_paused = True
-        self.auto_paused_at = self.clock()
-        self.release(True)
-        self.status()
+                self.error = tr('共享已安全停止（{p0}），请重新检查权限', p0=type(exc).__name__)
+                self.paused = True
+                self.release(True)
+                self.status()
 
     def send(self, message):
         if self.flow and message['type'] not in {'available', 'blocked'}:
@@ -239,7 +192,6 @@ class Engine:
         self.pending_events.clear()
         self.backend.capture(False)
         self.backend.cursor_hidden(False)
-        self.backend.virtual_cursor(False, 0, 0)
         try:
             self.backend.release_all()
         except OSError:
@@ -251,14 +203,7 @@ class Engine:
             screen = self.backend.screen_info()
             position = (native(point, screen) if point else
                         project(entry_point(edge, ratio, self.backend.bounds()), screen))
-            try:
-                self.backend.move(*position)
-            except OSError:
-                # The secure desktop rejects SendInput. Failing to park the
-                # cursor must not escape: run() calls release() from its own
-                # exception handler, and a second OSError would kill the
-                # input-owner thread outright (only a restart would help).
-                pass
+            self.backend.move(*position)
             self.last_position = position
         if tell_peer:
             for session in targets:
@@ -324,7 +269,6 @@ class Engine:
         action = event['action']
         if action == 'pause':
             self.paused = not self.paused
-            self.auto_paused = False  # explicit user intent; never auto-resume
             self.release(True)
             self.announce()
         elif action == 'panic':
@@ -613,10 +557,7 @@ class Engine:
                               + (f" CAND={[(c[0][:8], c[1]) for c in candidates]}" if candidates else ""))
             target = candidates[0] if len(candidates) == 1 else None
             self.edge_target = target
-            drag_crossing = (bool(self.backend.buttons == {1}) and self.cross_drag is not None
-                             and bool(self.cross_drag()))
-            if target and self.available and not self.backend.keys and (
-                    not self.backend.buttons or drag_crossing):
+            if target and self.available and not self.backend.keys and not self.backend.buttons:
                 key, side, source_ratio, target_ratio, target_point, source_point = target
                 session = self.sessions.get(key) or (self.session if key == peer_id(self.session) else None)
                 if session:
@@ -694,12 +635,9 @@ class Engine:
                 self.last_screen = screen
                 self.broadcast(dict(type='screen', screen=screen), 'monitors-v1')
                 self.auxiliary(dict(type='screens_changed'))
-            allow_locked = bool(self.settings.get('allow_locked', False))
-            self.backend.relay_enabled = allow_locked
             active = self.backend.desktop_active()
-            was_blocked = self.system_blocked
             self.desktop_live = active
-            blocked = not active and not allow_locked
+            blocked = not active and not self.settings.get('allow_locked', False)
             if blocked != self.system_blocked:
                 self.system_blocked = blocked
                 self.release(True)
@@ -711,14 +649,6 @@ class Engine:
                 # local cursor — so without this, opting in strands the local
                 # pointer and makes the machine refuse every incoming handoff.
                 self.release(True)
-            if self.auto_paused and ((active and was_blocked)
-                                    or now - self.auto_paused_at > 5):
-                # The backend failed while the desktop was unavailable (or a
-                # transient GUI stall timed out the cursor shield). Retry once
-                # the desktop is back instead of requiring a manual resume.
-                self.paused = self.auto_paused = False
-                self.error = ''
-                self.announce()
         if self.state == 'pending' and now-self.pending_since > 1.5:
             self.handoff_timeouts += 1
             self.release(True)
@@ -748,8 +678,7 @@ class Engine:
                     edge_pressure_moves=getattr(self.backend, 'edge_pressure_moves', 0),
                     stationary_hook_moves=getattr(self.backend, 'stationary_hook_moves', 0),
                     recovered_releases=self.backend.recovered_releases,
-                    tap_interruptions=getattr(self.backend, 'tap_interruptions', 0),
-                    last_failure=self.last_failure)
+                    tap_interruptions=getattr(self.backend, 'tap_interruptions', 0))
 
     def flow_matches(self, message, session):
         return not supports(session, 'multi-v1') or bool(self.flow and message.get('flow') == self.flow)
@@ -791,22 +720,17 @@ class Engine:
         if kind == 'layout':
             self.apply_layout(message['layout'], session)
             return
-        if kind in {'file_offer', 'file_clear', 'file_request', 'file_error', 'drag_drop', 'audio_role'}:
+        if kind in {'file_offer', 'file_clear', 'file_request', 'file_error'}:
             self.auxiliary(dict(type='control_message', session=session, message=message))
             return
         if kind == 'enter':
             if self.state == 'standby' and session is self.session and self.flow_matches(message, session):
                 self.backend.cursor_hidden(False)
                 self.state = 'local'
-            # tick() samples the desktop every 0.5 s; an enter arriving in
-            # that window would otherwise inject into the secure desktop and
-            # raise OSError. Ask once more at the moment of acceptance.
-            desktop_ok = True if self.settings.get('allow_locked', False) else self.desktop_ok()
-            if (not self.available or not desktop_ok or self.backend.keys
-                    or self.backend.buttons or self.state != 'local'):
+            if not self.available or self.backend.keys or self.backend.buttons or self.state != 'local':
                 if self.edge_debug():
                     self.edge_log(f"enter refused peer={key[:8]} state={self.state} available={self.available} "
-                                  f"system_blocked={self.system_blocked} desktop={desktop_ok} "
+                                  f"system_blocked={self.system_blocked} desktop={self.desktop_live} "
                                   f"keys={sorted(self.backend.keys)} buttons={sorted(self.backend.buttons)}")
                 reply = {'type': 'release'}
                 if message.get('flow'):
@@ -839,7 +763,6 @@ class Engine:
             self.backend.move(*self.remote_position)
             self.input_epoch += 1
             self.state, self.route_edge = 'receiving', None
-            self._sync_virtual_cursor()
             self.send({'type': 'entered'})
             return
         active = session is self.session or self.controller and key in self.participants
@@ -863,7 +786,6 @@ class Engine:
             self.backend.release_all()
             self.state = 'standby'
             self.backend.cursor_hidden(True)
-            self.backend.virtual_cursor(False, 0, 0)
         elif kind == 'route':
             self.route(message, session)
         elif kind == 'clipboard_action' and self.state == 'receiving':
@@ -916,11 +838,6 @@ class Engine:
         self.participants.add(key)
         self.begin(destination, message['edge'], ratio, keep_capture=True, point=mapped[2] if mapped else None)
 
-    def _sync_virtual_cursor(self):
-        active = (self.state == 'receiving'
-                  and bool(self.settings.get('virtual_cursor', True)))
-        self.backend.virtual_cursor(active, *self.remote_position)
-
     def remote_move(self, dx, dy):
         """Queue received motion instead of replaying every sample.
 
@@ -952,7 +869,6 @@ class Engine:
         bounds = self.backend.monitor_at((x, y)) if self.layout() else self.backend.bounds()
         self.remote_position = x, y
         self.backend.move(x, y)
-        self._sync_virtual_cursor()
         layout = self.layout()
         candidates = []
         for side in self.edge_candidates((x, y), bounds):
