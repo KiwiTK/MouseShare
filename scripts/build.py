@@ -7,7 +7,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 
@@ -28,10 +27,8 @@ def make_icons():
     ASSETS.mkdir(parents=True, exist_ok=True)
     # One source of artwork for the running app and all installer formats.
     sys.path.insert(0, str(ROOT))
-    from mouseshare.branding import APP_ICON_FILE, icon_image
-    if not APP_ICON_FILE.is_file():
-        raise RuntimeError(f"missing icon master: {APP_ICON_FILE}")
-    # Every platform icon (.icns/.ico/PNG) is rendered from the shipped master.
+    from mouseshare.branding import icon_image
+    # Render every size from the vector source; small sizes use simplified artwork.
     images = {}
     for size in [16, 24, 32, 48, 64, 128, 256, 512, 1024]:
         images[size] = ASSETS / f"icon-{size}.png"
@@ -149,37 +146,6 @@ def licenses(destination):
     shutil.copytree(ROOT / "licenses", destination / "upstream", dirs_exist_ok=True)
 
 
-def create_dmg(stage, target):
-    """Create the DMG, retrying transient hdiutil 'Resource busy' failures.
-
-    CI runners occasionally report Resource busy while Spotlight or a leftover
-    mount still holds the temporary volume; detach stale volumes and retry.
-    """
-    error = ""
-    for attempt in range(1, 5):
-        target.unlink(missing_ok=True)
-        result = subprocess.run(
-            ["hdiutil", "create", "-volname", "MouseShare", "-srcfolder", str(stage),
-             "-ov", "-format", "UDZO", str(target)],
-            cwd=ROOT, capture_output=True, text=True)
-        if result.returncode == 0:
-            return
-        error = (result.stderr or result.stdout).strip()
-        log(f"hdiutil create failed (attempt {attempt}/4): {error}")
-        if "Resource busy" in error:
-            subprocess.run(["hdiutil", "detach", "/Volumes/MouseShare", "-force"],
-                           capture_output=True)
-        time.sleep(2 * attempt)
-    raise RuntimeError(f"hdiutil create failed: {error}")
-
-
-def make_helper_executable(bundle):
-    """PyInstaller data extraction drops the exec bit on the macOS audio helper."""
-    for path in bundle.rglob('audiocap'):
-        if path.is_file():
-            path.chmod(0o755)
-
-
 def main():
     os.chdir(ROOT)
     log("rendering icons")
@@ -188,12 +154,7 @@ def main():
                "--name", "MouseShare", "--noupx", "--exclude-module", "tkinter",
                "--exclude-module", "unittest", "--icon", str(ASSETS / (
                    "MouseShare.icns" if sys.platform == "darwin" else "MouseShare.ico")),
-               "--collect-submodules", "mouseshare", "--collect-data", "mouseshare",
-               # Frozen macOS builds have no OS trust store for Python's ssl;
-               # certifi's cacert.pem lets the manual updater verify GitHub.
-               "--collect-data", "certifi",
-               "--collect-submodules", "soundcard", "--collect-data", "soundcard",
-               "--hidden-import", "soundcard", "--hidden-import", "numpy"]
+               "--collect-submodules", "mouseshare", "--collect-data", "mouseshare"]
     if sys.platform == "darwin":
         # --strip is POSIX only: on Windows PyInstaller hands MSVC runtime DLLs
         # to MinGW's strip, which rewrites them into images the loader rejects,
@@ -208,12 +169,11 @@ def main():
     prune(DIST / ("MouseShare.app" if sys.platform == "darwin" else "MouseShare"))
     if sys.platform == "darwin":
         bundle = DIST / "MouseShare.app"
-        make_helper_executable(bundle)
         strip_libraries(bundle)
         import plistlib
         info = bundle / "Contents/Info.plist"
         content = plistlib.loads(info.read_bytes())
-        content.update({"CFBundleShortVersionString": "0.8.46", "CFBundleVersion": "52",
+        content.update({"CFBundleShortVersionString": "0.8.0", "CFBundleVersion": "33",
                         "LSMinimumSystemVersion": "13.0",
                         "CFBundleDevelopmentRegion": "en",
                         "CFBundleLocalizations": ["en", "zh-Hans"],
@@ -246,24 +206,18 @@ def main():
         shutil.copytree(bundle, stage / bundle.name, symlinks=True)
         (stage / "Applications").symlink_to("/Applications")
         shutil.copyfile(ROOT / "docs/INSTALL-macOS.txt", stage / "INSTALL.txt")
-        target = DIST / f"MouseShare-0.8.46-macOS-{platform.machine()}.dmg"
-        create_dmg(stage, target)
+        target = DIST / f"MouseShare-0.8.0-macOS-{platform.machine()}.dmg"
+        target.unlink(missing_ok=True)
+        run("hdiutil", "create", "-volname", "MouseShare", "-srcfolder", stage,
+            "-ov", "-format", "UDZO", target)
     elif sys.platform == "win32":
         licenses(DIST / "MouseShare/licenses")
-        # Ship the generated .ico so shortcuts can point at a freshly written
-        # icon file (busts the Windows shell icon cache on upgrades).
-        shutil.copyfile(ASSETS / "MouseShare.ico", DIST / "MouseShare/MouseShare.ico")
         log("building the lock-screen service helper")
         run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--console",
             "--name", "MouseShareService", "--noupx", "--exclude-module", "tkinter",
             "--exclude-module", "unittest", "--exclude-module", "PySide6",
             "--icon", str(ASSETS / "MouseShare.ico"), str(ROOT / "service_launcher.py"), timeout=900)
         shutil.copyfile(DIST / "MouseShareService.exe", DIST / "MouseShare/MouseShareService.exe")
-        # PyInstaller --onefile leaves the original at dist/ root. It is a
-        # build leftover only - the installer ships the copy inside
-        # dist/MouseShare/. Removing it keeps dist/*.exe to just the Setup
-        # installer, so CI never uploads a stray standalone service asset.
-        (DIST / "MouseShareService.exe").unlink()
         log("smoke testing the bundled exe")
         run(DIST / "MouseShare/MouseShare.exe", "--smoke-test", timeout=300)
         run(DIST / "MouseShare/MouseShare.exe", "--drop-smoke-test", timeout=300)
@@ -271,7 +225,7 @@ def main():
         compiler = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
         run(compiler, ROOT / "packaging/windows.iss", timeout=600)
         shutil.copyfile(ROOT / "docs/INSTALL-Windows.txt", DIST / "MouseShare/INSTALL.txt")
-        shutil.make_archive(str(DIST / "MouseShare-0.8.46-Windows-x64-portable"), "zip",
+        shutil.make_archive(str(DIST / "MouseShare-0.8.0-Windows-x64-portable"), "zip",
                             DIST, "MouseShare")
     elif sys.platform.startswith("linux"):
         licenses(DIST / "MouseShare/licenses")
@@ -280,7 +234,7 @@ def main():
         run(DIST / "MouseShare/MouseShare", "--drop-smoke-test", timeout=300)
         sys.path.insert(0, str(ROOT / "packaging"))
         from linux import build_linux
-        build_linux(ROOT, DIST, "0.8.46")
+        build_linux(ROOT, DIST, "0.8.0")
     else:
         raise RuntimeError("Unsupported build platform")
 
