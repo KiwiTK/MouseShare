@@ -35,3 +35,48 @@ def test_service_is_bundled_into_installer():
     iss = _read("packaging/windows.iss")
     assert 'Source: "{#SourceDir}\\*"' in iss
     assert 'Filename: "{app}\\MouseShareService.exe"; Parameters: "--install"' in iss
+
+
+def _section(text, name):
+    """Return the body of one .iss section, ignoring commented-out brackets."""
+    body, inside = [], False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            inside = stripped == name
+            continue
+        if inside:
+            body.append(line)
+    return "\n".join(body)
+
+
+def test_installer_is_simplified_chinese_only():
+    """The wizard must never fall back to an English language pack."""
+    iss = _read("packaging/windows.iss")
+    assert "ShowLanguageDialog=no" in iss
+    assert 'Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"' in iss
+    assert 'Name: "english"' not in iss
+    isl = (ROOT / "packaging/ChineseSimplified.isl").read_bytes()
+    # Unicode Inno Setup needs the BOM or it decodes the text as the ANSI codepage.
+    assert isl.startswith(b"\xef\xbb\xbf")
+    messages = isl.decode("utf-8-sig")
+    assert "WizardSelectTasks=选择附加任务" in messages
+    assert "LicenseAccepted=我同意此协议" in messages
+    assert "创建桌面快捷方式" in iss
+    assert "卸载 MouseShare" in iss
+    assert "启动 MouseShare" in iss
+    assert 'Description: "Launch MouseShare"' not in iss
+    assert 'Name: "{group}\\Uninstall MouseShare"' not in iss
+
+
+def test_installer_tasks_two_and_three_are_unconditional():
+    """Only the desktop shortcut stays optional; firewall + service always run."""
+    iss = _read("packaging/windows.iss")
+    tasks = _section(iss, "[Tasks]")
+    assert 'Name: "desktopicon"' in tasks
+    assert 'Name: "firewall"' not in tasks
+    assert 'Name: "lockservice"' not in tasks
+    for line in _section(iss, "[Run]").splitlines():
+        if "MouseShareService.exe" in line or "netsh.exe" in line:
+            assert "Tasks:" not in line, line
+    assert '"--uninstall"' in _section(iss, "[UninstallRun]")
